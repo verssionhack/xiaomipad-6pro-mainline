@@ -21,14 +21,14 @@ import uuid
 
 # Slot assignment.  In the dual layout both systems boot from slot A: the
 # project boot image goes to boot_a, Android's boot image is kept in the switch
-# store on the Ubuntu root, and liuqin-switch rotates the two through boot_a.
+# store on the Kali root, and liuqin-switch rotates the two through boot_a.
 # The stock bootloader switches slots only through its own fastboot
 # --set-active, which swaps the type GUIDs of every _a/_b pair and the UFS boot
 # LUN together; nothing on the tablet can do that, so switching never changes
 # the slot.  boot_b receives the same project image as the bootloader's own
 # fallback when boot_a does not load.
 #
-# The Linux-only layout keeps its original assignment, Ubuntu in slot B, so
+# The Linux-only layout keeps its original assignment, Kali in slot B, so
 # that an emergency Android kept with --android-size stays bootable from the
 # untouched slot A.  It has no switch store.
 DUAL_UBUNTU_SLOT = 'a'
@@ -197,7 +197,7 @@ def parse_arguments(argv=None):
                         help='Explicitly skip partition backups for an existing --keep-home reinstall')
     parser.add_argument('--erase-userdata', action='store_true')
     parser.add_argument('--layout', choices=list(layout.MODES),
-                        help='linux-only: Ubuntu is the only system. '
+                        help='linux-only: Kali is the only system. '
                              'dual: keep a stock Android alongside it; both boot from slot A')
     parser.add_argument('--android-size', help='Android userdata size as NNG or NN%% '
                                                '(0 deletes the partition; default 96G dual, 0 linux-only)')
@@ -209,7 +209,7 @@ def parse_arguments(argv=None):
                         help='Extracted stock Fastboot ROM directory; required by --layout dual')
     parser.add_argument('--android-boot', type=Path, metavar='IMG',
                         help='Keep this boot image as Android\'s boot image instead of the stock '
-                             'boot.img; only applies to --layout dual. It is stored on the Ubuntu '
+                             'boot.img; only applies to --layout dual. It is stored on the Kali '
                              'root and written to boot_a by liuqin-switch. Every other stock '
                              'image is still verified against the pinned checksums.')
     parser.add_argument('--restore-partition-table', type=Path, metavar='BACKUP_DIR',
@@ -464,11 +464,11 @@ def main(argv=None):
             print(f'About to REPARTITION tablet {args.serial} and erase every partition shown above.')
             print(f'即将修改平板 {args.serial} 的分区表并清空上表所列分区的全部数据。')
             if args.layout == 'dual':
-                print('Both systems boot from slot A. Ubuntu\'s boot image is written to boot_a,'
+                print('Both systems boot from slot A. Kali\'s boot image is written to boot_a,'
                       ' with a fallback copy in boot_b; Android keeps its own userdata, and its'
-                      ' boot image is stored on the Ubuntu root for liuqin-switch.')
-                print('两个系统都从 A 槽启动：Ubuntu 的 boot 镜像写入 boot_a，boot_b 保存一份回退副本；'
-                      'Android 保留独立的 userdata，其 boot 镜像存放在 Ubuntu 根分区，由 liuqin-switch 切换。')
+                      ' boot image is stored on the Kali root for liuqin-switch.')
+                print('两个系统都从 A 槽启动：Kali 的 boot 镜像写入 boot_a，boot_b 保存一份回退副本；'
+                      'Android 保留独立的 userdata，其 boot 镜像存放在 Kali 根分区，由 liuqin-switch 切换。')
                 if args.android_boot is not None:
                     print('Android will boot the supplied image instead of the stock boot.img:')
                     print('  ' + str(args.android_boot.resolve()))
@@ -595,7 +595,7 @@ def main(argv=None):
                 (args.backup / 'SHA256SUMS').write_text(''.join(f'{h}  {n}\n' for n, h in backups.items()))
         base = f'http://{args.host_address}:{server.server_port}'
         install = install_root_command(boot_id, base, bundle, manifest, args, rom_images)
-        print('Installing Ubuntu into ' + layout.ROOT_NAME + '.', flush=True)
+        print('Installing Kali Linux into ' + layout.ROOT_NAME + '.', flush=True)
         result = remote(shlex.join(install), 3600)
         if b'liuqin-install: ROOT_INSTALLED' not in result:
             raise RuntimeError('Device did not confirm root installation')

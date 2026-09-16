@@ -1,6 +1,6 @@
-# Ubuntu for Xiaomi Pad 6 Pro
+# Kali Linux for Xiaomi Pad 6 Pro
 
-Run Ubuntu 26.04 on the Xiaomi Pad 6 Pro, with the GNOME desktop and a device-adapted kernel based on upstream Linux. [中文](README.zh-CN.md)
+Run Kali Linux Rolling on the Xiaomi Pad 6 Pro, with the GNOME desktop and a device-adapted kernel based on upstream Linux. [中文](README.zh-CN.md)
 
 ## Latest Release and Recent Updates
 
@@ -8,9 +8,9 @@ Run Ubuntu 26.04 on the Xiaomi Pad 6 Pro, with the GNOME desktop and a device-ad
 
 Main updates since the initial open-source release:
 
-- **Native fingerprint login**: enroll in Ubuntu Settings → Users, then unlock the screen or log in after boot. Same-finger acceptance and other-finger rejection are verified; currently limited to the first account and one finger.
+- **Native fingerprint login**: enroll in Kali Settings → Users, then unlock the screen or log in after boot. Same-finger acceptance and other-finger rejection are verified; currently limited to the first account and one finger.
 - **DP external display**: external picture, internal-display recovery after unplugging and USB recovery on reconnect are verified. Other adapters, DP audio and high refresh rates remain unverified.
-- **Dual boot and camera**: added an installation layout that preserves Android and a KernelSU module to return to Ubuntu, fixed startup failures caused by stock firmware, added experimental rear-camera support and fixed the speakers. See the installation notes below for dual-boot validation scope and the support table for camera limitations.
+- **Dual boot and camera**: added an installation layout that preserves Android and a KernelSU module to return to Kali, fixed startup failures caused by stock firmware, added experimental rear-camera support and fixed the speakers. See the installation notes below for dual-boot validation scope and the support table for camera limitations.
 - **Input, recording and charging**: fixed the magnetic keyboard touchpad, added touch-panel variants, USB OTG, single-microphone recording and charging authentication. The kernel configuration required by Waydroid is included; Waydroid remains experimental without end-to-end device acceptance.
 
 ## 📮 Follow & Discuss
@@ -27,9 +27,9 @@ Progress updates, usage tips and AI discussions (primarily in Chinese) are publi
 This project is only for the **Xiaomi Pad 6 Pro (liuqin, SM8475)**. Other Xiaomi Pad models are not compatible.
 
 - **Data loss**: unlocking the bootloader and performing an initial installation erase user data. Back up your files first.
-- **Storage and layout**: installation has been tested on one known **256 GB partition layout**, not every 256 GB device. Other capacities and modified partition layouts are unverified and unsupported. The installer repartitions the tail of the disk. In the dual-boot layout both systems boot from slot A; the Linux-only layout places Ubuntu in slot B. Do not bypass the checks.
+- **Storage and layout**: installation has been tested on one known **256 GB partition layout**, not every 256 GB device. Other capacities and modified partition layouts are unverified and unsupported. The installer repartitions the tail of the disk. In the dual-boot layout both systems boot from slot A; the Linux-only layout places Kali in slot B. Do not bypass the checks.
 - **Validation scope**: installation and initial setup, rotation, touch, the magnetic keyboard (including its touchpad), speakers, single-microphone recording, USB OTG host mode (wired mouse), native fingerprint login and DP output have device-test evidence. See the table below for each feature's scope; not every combination is retested with every release. Android recovery still requires separate device validation.
-- **Installation layout**: the installer offers a Linux-only layout and a dual-boot layout that keeps stock Android. Both systems use slot A and switching writes the other system's image into `boot_a`. The known 256 GB unit has passed slot-A Ubuntu startup, Android's first boot after restoring stock firmware, and a return to Ubuntu through the KernelSU module script under a debug Android boot. The Manager WebUI button, automatic KernelSU activation under an ordinary Android boot, and the Linux-only layout remain unverified. See the [installation steps](docs/INSTALL-TESTING.md).
+- **Installation layout**: the installer offers a Linux-only layout and a dual-boot layout that keeps stock Android. Both systems use slot A and switching writes the other system's image into `boot_a`. The known 256 GB unit has passed slot-A Kali startup, Android's first boot after restoring stock firmware, and a return to Kali through the KernelSU module script under a debug Android boot. The Manager WebUI button, automatic KernelSU activation under an ordinary Android boot, and the Linux-only layout remain unverified. See the [installation steps](docs/INSTALL-TESTING.md).
 - **Recovery preparation**: obtain the matching stock firmware and read the [data and recovery instructions](docs/FLASHING.md#data-and-recovery) before installing.
 - **Hardware limitations**: some features are incomplete. Review the hardware support table below.
 
@@ -42,7 +42,7 @@ Use a complete installation bundle from [GitHub Releases](https://github.com/yzd
 
 | I want to | Read |
 |---|---|
-| Install Ubuntu | [Installation guide](docs/FLASHING.md) |
+| Install Kali Linux | [Installation guide](docs/FLASHING.md) |
 | Build the kernel and device components | [Build guide](docs/BUILD.md) |
 | Restore Android | [Data and recovery instructions](docs/FLASHING.md#data-and-recovery) |
 
@@ -67,7 +67,7 @@ Verified features at a glance; see the table below for the scope of each:
 
 | Feature | Component / Implementation | Status | Scope and Limitations |
 |---|---|---|---|
-| SoC / CPU | Qualcomm Snapdragon 8+ Gen 1 (SM8475), ARM64 | ✅ Working | Kernel boot and Ubuntu desktop; not all power states are validated |
+| SoC / CPU | Qualcomm Snapdragon 8+ Gen 1 (SM8475), ARM64 | ✅ Working | Kernel boot and Kali Linux desktop; not all power states are validated |
 | GPU / compositing | Adreno 730 / Freedreno / Mesa | ✅ Working | Desktop acceleration; some applications need rendering workarounds |
 | Internal storage | UFS / ext4 | ✅ Working | Persistent system and packages on `linux_root` and `linux_home`; installer targets the known 256 GB layout only |
 | Display | Novatek NT36532 / dual DSI / DSC | ✅ Working | 2880 x 1800 at 120 Hz; other refresh rates are not individually tested |
@@ -123,10 +123,10 @@ Verified features at a glance; see the table below for the scope of each:
 
 ## Usage and Maintenance
 
-Ubuntu packages are managed through APT. Update instructions for the project kernel and device components will accompany each installation release.
+Kali Linux packages are managed through APT. Update instructions for the project kernel and device components will accompany each installation release.
 Do not mix boot images and system components from different releases.
 
-To run Android applications inside Ubuntu, Waydroid is supported; the required kernel configuration is built in. See [Waydroid support](docs/WAYDROID.md).
+To run Android applications inside Kali Linux, Waydroid is supported; the required kernel configuration is built in. See [Waydroid support](docs/WAYDROID.md).
 
 Charging power is negotiated through the vendor charger authentication path. See [Fast charging](docs/FASTCHARGE.md).
 
@@ -148,7 +148,7 @@ see [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Acknowledgments and Licensing
 
 This project builds on the kernel work of [sm8450-mainline](https://github.com/sm8450-mainline/linux),
-along with Ubuntu, GNOME, Freedreno and the Linux Qualcomm community.
+along with Kali Linux, GNOME, Freedreno and the Linux Qualcomm community.
 
 Original project code is MIT-licensed unless a file states otherwise. Linux and third-party components retain their own licenses;
 firmware is subject to its respective owners' terms. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

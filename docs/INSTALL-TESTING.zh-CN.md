@@ -6,7 +6,7 @@
 [安装指南](FLASHING.zh-CN.md)的规则放行但未逐一真机验证。本项目仍属于实验性设备移植，
 安装时请保持有人在场，并准备恢复条件。
 
-早先版本的双系统布局已在 256 GB 机型完成真机安装：分区表完成划分，Ubuntu 安装到
+早先版本的双系统布局已在 256 GB 机型完成真机安装：分区表完成划分，Kali 安装到
 `linux_root`、`/home` 位于 `linux_home`，并从 B 槽正常启动。当前版本让两个系统都从 A 槽启动，
 通过更换 `boot_a` 中的 boot 镜像在两者之间切换（见[双系统切换](#双系统切换)）。
 v0.6.0 已在同一台 256 GB 机型以 `--layout dual --keep-home --no-backup` 完成完整安装、首次设置和用户功能确认；A/B 启动镜像回读一致，原 `/home` 保留。此前已验证原厂固件修复后的 Android 首次启动及调试 Android 下 KernelSU 脚本往返；普通 Android 下的 KernelSU 自动加载与 WebUI 按钮仍未单独验收。
@@ -15,9 +15,9 @@ v0.6.0 已在同一台 256 GB 机型以 `--layout dual --keep-home --no-backup` 
 ## 分区布局
 
 安装器提供两种布局，由同一套布局引擎生成。`dual` 布局下两个系统都从 A 槽启动；
-`linux-only` 布局把 Ubuntu 安装到 B 槽、不触碰 A 槽，使通过 `--android-size` 保留的应急 Android 仍可启动。
+`linux-only` 布局把 Kali 安装到 B 槽、不触碰 A 槽，使通过 `--android-size` 保留的应急 Android 仍可启动。
 
-| 布局 | Android | Ubuntu 系统 | Ubuntu 用户目录 |
+| 布局 | Android | Kali 系统 | Kali 用户目录 |
 | --- | --- | --- | --- |
 | `linux-only` | 默认不保留 | `linux_root`，32 GiB | `linux_home`，剩余全部 |
 | `dual` | `userdata`，96 GiB | `linux_root`，32 GiB | `linux_home`，剩余全部 |
@@ -26,7 +26,7 @@ v0.6.0 已在同一台 256 GB 机型以 `--layout dual --keep-home --no-backup` 
 也可写作磁盘尾部可用区域的百分比：
 
 - `--android-size` 指定 Android 数据分区大小。`dual` 默认 `96G`，`linux-only` 默认 `0`。
-  取 `0` 表示删除 `userdata`，尾部空间全部归 Ubuntu；非零值不得小于 16 GiB。
+  取 `0` 表示删除 `userdata`，尾部空间全部归 Kali；非零值不得小于 16 GiB。
   `--layout linux-only --android-size 32G` 可保留一个应急用的小 Android。
 - `--root-size` 指定 `linux_root` 大小，默认 `32G`，不得小于 16 GiB。
 - `linux_home` 取剩余全部空间，不得小于 8 GiB。
@@ -79,7 +79,7 @@ boot 镜像：它保存在 `linux_root` 上，每次切换到 Android 时写入 
 （头版本 3 或 4）时才被接受。其 sha256 会出现在布局计划与清除数据确认中。
 该参数在 `dual` 以外的布局下一律拒绝。
 
-这是在 Ubuntu 旁安装带 root 的 Android 的方式。`tools/patch-android-boot-ksu.py`
+这是在 Kali 旁安装带 root 的 Android 的方式。`tools/patch-android-boot-ksu.py`
 完全在主机侧生成这样的镜像：解包原厂 `boot.img`，将 ramdisk 中的 `init` 改名为 `init.real`，
 以 KernelSU 的 `ksuinit` 作为新的 `init`，并加入匹配的内核模块 `/kernelsu.ko`，
 重新打包时保持内核、命令行以及其余头部字段不变。所依据的 KernelSU 发行版固定记录在
@@ -100,7 +100,7 @@ python3 tools/patch-android-boot-ksu.py \
 修改 ramdisk 会使该分区的 AVB boot 签名与 vbmeta 哈希描述符失效，
 因此生成的镜像只能在已解锁 Bootloader 的设备上启动。root 之后 Android 同样具备改写 B 槽的能力：
 `liuqin_boot_ubuntu` KernelSU 模块因此在每次开机时停用系统更新程序——
-Android 的 OTA 会改写非活动槽并将其设为活动槽，而该槽保存着 Ubuntu boot 镜像的回退副本。
+Android 的 OTA 会改写非活动槽并将其设为活动槽，而该槽保存着 Kali boot 镜像的回退副本。
 
 ## 准备
 
@@ -151,7 +151,7 @@ python3 install.py --bundle . --serial DEVICE_SERIAL \
 以及分区表的主备两份副本；随后修改分区表，下载并校验系统归档，
 把 `linux_root` 与 `linux_home` 格式化为 ext4，安装系统并提取本机校准和地址，
 写入把 `LABEL=LIUQIN_HOME` 挂载到 `/home` 的 `/etc/fstab` 条目。
-双系统布局下还会把 Ubuntu 与 Android 的 boot 镜像逐一核对校验值和头部后，放入 `linux_root` 上的切换存储区。
+双系统布局下还会把 Kali 与 Android 的 boot 镜像逐一核对校验值和头部后，放入 `linux_root` 上的切换存储区。
 根文件系统安装成功且卸载后，才写入本项目的 boot 镜像（双系统布局写入 `boot_a` 与 `boot_b`，
 单系统布局写入 `boot_b`），通过 Fastboot 选定启动槽（双系统为 A 槽，单系统为 B 槽）并重启。
 不会写入 persist，也不会重新锁定 Bootloader。备份必须放在安装包目录以外，并保持私密。
@@ -191,9 +191,9 @@ python3 install.py --bundle . --serial DEVICE_SERIAL \
 不改变活动槽。本机 Bootloader 只通过其自身的 `fastboot --set-active` 切换槽位，该操作同时交换每一对
 `_a`/`_b` 分区的类型 GUID 以及 UFS 启动 LUN；以其他方式切换槽位会使所有镜像都无法加载。
 切换只涉及 boot 镜像：Android 的 `vendor_boot_a`、`dtbo_a`、`vbmeta_a`、`super`、`metadata` 与
-`userdata` 保持安装时的状态；Ubuntu 的 boot 镜像自带内核、设备树与 initramfs。
+`userdata` 保持安装时的状态；Kali 的 boot 镜像自带内核、设备树与 initramfs。
 
-未安装在 `boot_a` 中的镜像保存在 Ubuntu 根文件系统上：
+未安装在 `boot_a` 中的镜像保存在 Kali 根文件系统上：
 
 ```
 /var/lib/liuqin/switch/
@@ -202,11 +202,11 @@ python3 install.py --bundle . --serial DEVICE_SERIAL \
   state.json switch.log
 ```
 
-两组镜像均由安装器写入。该目录不在 boot 镜像启动 Ubuntu 前核对的文件清单之内，
-修改它不会妨碍 Ubuntu 启动。`boot_b` 保存 Ubuntu boot 镜像的一份副本，
+两组镜像均由安装器写入。该目录不在 boot 镜像启动 Kali 前核对的文件清单之内，
+修改它不会妨碍 Kali 启动。`boot_b` 保存 Kali boot 镜像的一份副本，
 供 `boot_a` 无法加载时 Bootloader 自动回退使用；切换工具从不写入 `boot_b`。
 
-**在 Ubuntu 中**，从应用列表打开"重启到 Android"（需要输入管理员密码），或执行：
+**在 Kali 中**，从应用列表打开"重启到 Android"（需要输入管理员密码），或执行：
 
 ```sh
 sudo liuqin-switch status          # boot_a 与存储区当前内容
@@ -214,9 +214,9 @@ sudo liuqin-switch verify          # 重新核对两组镜像；有任何异常�
 sudo liuqin-switch to-android      # 将 Android 镜像写入 boot_a 并重启
 ```
 
-**在 Android 中**，使用 KernelSU 模块 `liuqin_boot_ubuntu` 的 WebUI 中的"Reboot to Ubuntu"按钮，
+**在 Android 中**，使用 KernelSU 模块 `liuqin_boot_ubuntu` 的 WebUI 中的"Reboot to Kali"按钮，
 或执行 `su -c 'sh /data/adb/modules/liuqin_boot_ubuntu/system/bin/boot-ubuntu'`。
-切换期间 Android 以只读方式挂载 Ubuntu 根分区；Android 内核无法以读写方式挂载该文件系统。
+切换期间 Android 以只读方式挂载 Kali 根分区；Android 内核无法以读写方式挂载该文件系统。
 
 `--no-reboot` 在重启前停止，`--dry-run` 只报告将要写入的内容，不写入任何数据。
 
@@ -224,8 +224,8 @@ sudo liuqin-switch to-android      # 将 Android 镜像写入 boot_a 并重启
 
 - 存储区中的镜像缺失、与 `SHA256SUMS` 不符、大于 `boot_a`，或类型与所在目录不符时，
   在任何写入之前拒绝。
-- 没有经过核对的返回途径就不切换。切换到 Android 前，存储区中必须有可用的 Ubuntu 镜像；
-  切换到 Ubuntu 前，`boot_a` 中当前的 Android 镜像必须与存储区中的副本一致——在 Ubuntu 中
+- 没有经过核对的返回途径就不切换。切换到 Android 前，存储区中必须有可用的 Kali 镜像；
+  切换到 Kali 前，`boot_a` 中当前的 Android 镜像必须与存储区中的副本一致——在 Kali 中
   会先将其归档，在存储区只读的 Android 中则直接拒绝。
 - 识别为本项目镜像的内容绝不会被当作 Android 镜像归档。
 - `boot_a` 按整个分区写入（镜像加零填充），同步后回读比对。回读不一致或写入失败时，
@@ -234,20 +234,20 @@ sudo liuqin-switch to-android      # 将 Android 镜像写入 boot_a 并重启
   并在所有退出路径上恢复。写入 `boot_a` 期间忽略中断、挂断与终止信号。
 
 两类镜像按 boot 镜像头部区分：头版本 2、页大小 4096 字节、头部 1660 字节且内嵌设备树的是本项目的
-Ubuntu 镜像；头版本 3 或 4（头部分别为 1580 或 1584 字节）的是 Android 镜像；其他一律拒绝。
+Kali 镜像；头版本 3 或 4（头部分别为 1580 或 1584 字节）的是 Android 镜像；其他一律拒绝。
 
 **Android 的 boot 镜像发生变化时。** 在平板上直接替换 Android 的 boot 镜像（例如使用 KernelSU
-管理器的直接安装功能）会使其与存储区中的副本不一致，此后从 Android 切换到 Ubuntu 会被拒绝。
-请在主机上制作此类镜像，并在切换前从 Ubuntu 导入：
+管理器的直接安装功能）会使其与存储区中的副本不一致，此后从 Android 切换到 Kali 会被拒绝。
+请在主机上制作此类镜像，并在切换前从 Kali 导入：
 
 ```sh
 sudo liuqin-switch import-android /path/to/boot-ksu.img
 ```
 
 若切换已被拒绝，可在 Android 中把 `boot_a` 复制出平板，在主机上按下文的 Fastboot 命令
-恢复 Ubuntu 的 boot 镜像，再从 Ubuntu 导入该副本。
+恢复 Kali 的 boot 镜像，再从 Kali 导入该副本。
 
-**平板从 B 槽启动时。** `boot_a` 无法加载时，Bootloader 会自行切换到 B 槽，从回退副本启动 Ubuntu。
+**平板从 B 槽启动时。** `boot_a` 无法加载时，Bootloader 会自行切换到 B 槽，从回退副本启动 Kali。
 切换工具会识别这种情况并拒绝写入，因为写入 `boot_a` 无法改变下次启动的内容。
 请在 Fastboot 模式下从主机修复：
 
@@ -260,17 +260,17 @@ fastboot --set-active=a
 
 Fastboot 只写入发送的字节，而 `liuqin-switch` 按整个分区识别 `boot_a` 的内容，因此与安装器一样，
 镜像需零填充到 192 MiB 分区大小后再刷写。直接刷写原始镜像同样可以启动，但分区尾部会保留原有内容，
-此时 `liuqin-switch verify` 会报告“不是存储区中的 Ubuntu 镜像”，直到 `liuqin-switch to-ubuntu`
+此时 `liuqin-switch verify` 会报告“不是存储区中的 Kali 镜像”，直到 `liuqin-switch to-ubuntu`
 重写整个分区。
 
 切换工具无法拦截的写入中断（例如断电）会导致相同的结果，修复方法相同。
 
 **验证状态。** 切换工具的判定与校验逻辑已由主机侧测试覆盖，这些测试以普通文件代替分区运行。
 两个方向的切换、Android 侧的只读挂载，以及切换后任一系统从 A 槽冷启动，均尚未在平板上执行。
-早先版本中 Ubuntu 曾从 B 槽启动；从 A 槽启动时 Bootloader 会搭配 A 槽的原厂 `dtbo_a` 与
+早先版本中 Kali 曾从 B 槽启动；从 A 槽启动时 Bootloader 会搭配 A 槽的原厂 `dtbo_a` 与
 `vbmeta_a`，这一组合尚未测试。
 
-**升级早先的双系统安装。** 早先版本的安装从 B 槽启动 Ubuntu，且没有切换存储区。
+**升级早先的双系统安装。** 早先版本的安装从 B 槽启动 Kali，且没有切换存储区。
 使用当前版本重装系统并保留 `/home`，即可迁移到新方案：
 
 ```sh
@@ -287,18 +287,18 @@ python3 install.py --bundle . --serial DEVICE_SERIAL \
 双系统安装后的首次 Android 开机会重新格式化 `userdata` 与 `metadata`，需要数分钟。
 
 安装器不会代为取得 KernelSU root。请按上文在主机上生成打过补丁的镜像，安装时通过
-`--android-boot` 传入，或之后在 Ubuntu 中用 `liuqin-switch import-android` 导入。
+`--android-boot` 传入，或之后在 Kali 中用 `liuqin-switch import-android` 导入。
 不要直接把它刷入 `boot_a`。
 
 **切勿使用 KernelSU 管理器的"安装到未使用的槽位"。** 未使用的槽位是 B 槽，
-其中保存着 Ubuntu boot 镜像的回退副本。
+其中保存着 Kali boot 镜像的回退副本。
 
 **必须冻结系统更新。** MIUI / HyperOS 的 OTA 会写入未使用的槽位（B 槽）并将其设为活动槽。
-Android 无法从 B 槽启动，该更新还会破坏 Ubuntu boot 镜像的回退副本。
+Android 无法从 B 槽启动，该更新还会破坏 Kali boot 镜像的回退副本。
 
 **切勿再次执行原厂 `flash_all` 脚本。** 该脚本绝大多数镜像使用 `_ab` 后缀，
 即一次写入两个槽位，并在结尾执行 `fastboot set_active a`。
-双系统建成后运行它会覆盖 Ubuntu 的启动链，使平板退回到只有 Android 的状态。
+双系统建成后运行它会覆盖 Kali 的启动链，使平板退回到只有 Android 的状态。
 `flash_all_lock.sh` 与 `flash_all_except_storage.sh` 同理。
 
 ## 桌面诊断
@@ -325,7 +325,7 @@ sudo liuqin-rescue on
 
 ## 恢复 Android
 
-仅恢复 Android 会清除 Ubuntu，需要使用匹配的原厂 Fastboot ROM 完成系统恢复和 userdata 初始化。
+仅恢复 Android 会清除 Kali，需要使用匹配的原厂 Fastboot ROM 完成系统恢复和 userdata 初始化。
 仅还原 boot 分区不等于恢复 Android，也不会恢复分区表；
 若平板使用过分区布局安装，应先执行 `--restore-partition-table`。
 
@@ -333,12 +333,12 @@ sudo liuqin-rescue on
 不得恢复其他平板的 persist 或校准。在仍有非原厂镜像时保持 Bootloader 解锁。
 原厂 ROM 从上游取得，不在本项目重复托管。
 
-Android 恢复路线仍待独立真机验证，不应将 Ubuntu 安装通过等同于恢复已验证。
+Android 恢复路线仍待独立真机验证，不应将 Kali 安装通过等同于恢复已验证。
 
 ## 明确跳过备份的重装
 
 已有受支持的 split 布局时，可在 `--keep-home` 重装命令中用 `--no-backup` 替代 `--backup 路径`，明确跳过启动分区、persist 与 GPT 备份。该选项不允许首次分区或恢复分区表。默认安装仍执行备份。
 
-`--keep-home` 只保留独立 `/home`，仍会重建 Ubuntu 系统分区，旧账号配置与系统中的指纹模板/凭据会清除；首次设置时需重新创建账号并录入指纹。
+`--keep-home` 只保留独立 `/home`，仍会重建 Kali 系统分区，旧账号配置与系统中的指纹模板/凭据会清除；首次设置时需重新创建账号并录入指纹。
 
 本版完整包同时附带 `liuqin_boot_ubuntu-v0.3.zip`、`dualboot-tools.zip` 和公开指纹构建输入；正常使用指纹无需再安装单独应用。解压 `dualboot-tools.zip` 后可按本文命令获取、校验 KernelSU 上游组件并生成 Android boot。

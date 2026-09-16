@@ -34,8 +34,8 @@ recovery or replace real installation testing.
 
 ## Data and Recovery
 
-The Linux-only layout gives Ubuntu the space of the Android userdata partition.
-The dual-boot layout shrinks that partition and keeps Android alongside Ubuntu.
+The Linux-only layout gives Kali the space of the Android userdata partition.
+The dual-boot layout shrinks that partition and keeps Android alongside Kali.
 Either initial installation is destructive, and unlocking the bootloader also
 erases user data.
 
@@ -52,18 +52,18 @@ Never use another tablet's `persist` image or calibration data.
 
 Returning to Android requires restoring the appropriate stock firmware and
 preparing userdata for Android. Replacing only the boot image does not undo an
-Ubuntu installation. Keep the bootloader unlocked while non-stock boot images
+Kali Linux installation. Keep the bootloader unlocked while non-stock boot images
 remain installed.
 
 ## Dual Boot
 
 In the dual-boot layout both systems boot from slot A. Switching writes the
 other system's boot image into `boot_a`, verifies it by reading it back, and
-restarts the tablet; the image that is not in use is kept on the Ubuntu root
+restarts the tablet; the image that is not in use is kept on the Kali root
 filesystem. The active slot is never changed by a switch, and `boot_b` holds a
-copy of the Ubuntu boot image that the bootloader uses on its own if `boot_a`
-does not load. Ubuntu offers a **Reboot to Android** entry, and Android offers
-a **Reboot to Ubuntu** button through a KernelSU module.
+copy of the Kali boot image that the bootloader uses on its own if `boot_a`
+does not load. Kali offers a **Reboot to Android** entry, and Android offers
+a **Reboot to Kali** button through a KernelSU module.
 
 Switching in either direction has not yet been validated on hardware. See
 [Switching Between the Systems](INSTALL-TESTING.md#switching-between-the-systems)

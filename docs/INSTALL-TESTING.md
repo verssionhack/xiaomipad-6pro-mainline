@@ -6,8 +6,8 @@ Initial installation and first boot have been tested on a 256 GB unit. The
 This remains an experimental device port. Keep the tablet attended and prepare a recovery plan.
 
 An earlier revision of the dual-boot layout has been installed on a 256 GB
-unit: the partition table was split, Ubuntu was installed into `linux_root`
-with `/home` on `linux_home`, and Ubuntu booted from slot B. The current
+unit: the partition table was split, Kali was installed into `linux_root`
+with `/home` on `linux_home`, and Kali booted from slot B. The current
 revision boots both systems from slot A and switches between them by
 exchanging the boot image in `boot_a` (see
 [Switching Between the Systems](#switching-between-the-systems)). v0.6.0 passed a complete `--layout dual --keep-home --no-backup` installation, initial setup and user acceptance on the same 256 GB unit. Both boot partitions matched the expected image and the existing `/home` was retained. Earlier tests covered Android's first boot after firmware repair and the KernelSU return script under a debug Android boot; automatic KernelSU activation under an ordinary Android boot and the WebUI button remain unverified. The Linux-only layout uses the same
@@ -18,10 +18,10 @@ experiments.
 
 The installer offers two layouts, both laid out by the same engine. In the
 `dual` layout both systems boot from slot A. The `linux-only` layout places
-Ubuntu in slot B and leaves slot A untouched, so that an emergency Android kept
+Kali in slot B and leaves slot A untouched, so that an emergency Android kept
 with `--android-size` remains bootable.
 
-| Layout | Android | Ubuntu system | Ubuntu home |
+| Layout | Android | Kali system | Kali home |
 | --- | --- | --- | --- |
 | `linux-only` | none by default | `linux_root`, 32 GiB | `linux_home`, the remainder |
 | `dual` | `userdata`, 96 GiB | `linux_root`, 32 GiB | `linux_home`, the remainder |
@@ -31,7 +31,7 @@ Select one with `--layout linux-only` or `--layout dual`. Sizes are given as
 
 - `--android-size` sets the size of the Android data partition. The default is
   `96G` for `dual` and `0` for `linux-only`. `0` deletes `userdata`, which
-  gives the whole tail to Ubuntu. A non-zero size must be at least 16 GiB;
+  gives the whole tail to Kali. A non-zero size must be at least 16 GiB;
   `--layout linux-only --android-size 32G` keeps a small emergency Android.
 - `--root-size` sets the size of `linux_root`. The default is `32G` and the
   minimum is 16 GiB.
@@ -102,7 +102,7 @@ its header identifies it as an Android boot image (header version 3 or 4). Its
 sha256 is printed in the plan summary and again in the erasure confirmation.
 The option is rejected with any layout other than `dual`.
 
-This is how a root-enabled Android is installed alongside Ubuntu.
+This is how a root-enabled Android is installed alongside Kali.
 `tools/patch-android-boot-ksu.py` produces such an image entirely on the host:
 it unpacks the stock `boot.img`, renames `init` to `init.real` in the ramdisk,
 installs KernelSU's `ksuinit` as `init` and the matching loadable module as
@@ -129,7 +129,7 @@ hash descriptor for that partition, so the resulting image boots only on an
 unlocked bootloader. Root also makes Android able to modify slot B: the
 `liuqin_boot_ubuntu` KernelSU module disables the system updater on every boot
 for that reason, because an Android over-the-air update rewrites the inactive
-slot, which holds the fallback copy of the Ubuntu boot image, and then makes
+slot, which holds the fallback copy of the Kali boot image, and then makes
 it active.
 
 ## Requirements
@@ -186,7 +186,7 @@ boot_a, boot_b, persist and both copies of the partition table, verifies those
 backups, then edits the partition table, installs the rootfs and provisions this
 tablet's calibration and addresses. It formats `linux_root` and `linux_home` as
 ext4 and writes an `/etc/fstab` entry mounting `LABEL=LIUQIN_HOME` at `/home`.
-In the dual layout it also places the Ubuntu and Android boot images, each
+In the dual layout it also places the Kali and Android boot images, each
 checked against its checksum and header, in the switch store on `linux_root`.
 Only after the root installation succeeds does it write the project boot image
 — to `boot_a` and `boot_b` in the dual layout, to `boot_b` in the Linux-only
@@ -241,10 +241,10 @@ through its own `fastboot --set-active`, which also swaps the type GUIDs of
 every `_a`/`_b` partition pair and the UFS boot LUN, and a slot change made in
 any other way leaves every image failing to load. Only the boot image rotates.
 Android's `vendor_boot_a`, `dtbo_a`, `vbmeta_a`, `super`, `metadata` and
-`userdata` stay as installed; the Ubuntu boot image is self-contained and
+`userdata` stay as installed; the Kali boot image is self-contained and
 carries its own kernel, device tree and initramfs.
 
-The image that is not installed is kept on the Ubuntu root filesystem:
+The image that is not installed is kept on the Kali root filesystem:
 
 ```
 /var/lib/liuqin/switch/
@@ -254,12 +254,12 @@ The image that is not installed is kept on the Ubuntu root filesystem:
 ```
 
 The installer fills both sets. The directory is not part of the file list the
-boot image verifies before starting Ubuntu, so changing it never prevents
-Ubuntu from booting. `boot_b` holds a copy of the Ubuntu boot image that the
+boot image verifies before starting Kali, so changing it never prevents
+Kali from booting. `boot_b` holds a copy of the Kali boot image that the
 bootloader falls back to on its own when `boot_a` does not load; the switcher
 never writes it.
 
-**From Ubuntu**, open **Reboot to Android** from the application list, which
+**From Kali**, open **Reboot to Android** from the application list, which
 asks for an administrator password, or run:
 
 ```sh
@@ -268,10 +268,10 @@ sudo liuqin-switch verify          # re-check both images; non-zero if anything 
 sudo liuqin-switch to-android      # write the Android image into boot_a and reboot
 ```
 
-**From Android**, use the **Reboot to Ubuntu** button in the WebUI of the
+**From Android**, use the **Reboot to Kali** button in the WebUI of the
 `liuqin_boot_ubuntu` KernelSU module, or run
 `su -c 'sh /data/adb/modules/liuqin_boot_ubuntu/system/bin/boot-ubuntu'`.
-Android mounts the Ubuntu root read-only for the duration of the switch; its
+Android mounts the Kali root read-only for the duration of the switch; its
 kernel cannot mount that file system read-write.
 
 `--no-reboot` stops before the restart, and `--dry-run` reports what would be
@@ -283,8 +283,8 @@ The switcher enforces these rules, in this order:
   than `boot_a` or is not of the kind its directory names is refused before
   anything is written.
 - No switch starts without a verified way back. Switching to Android requires
-  a usable Ubuntu image in the store. Switching to Ubuntu requires the Android
-  image currently in `boot_a` to be the one in the store; from Ubuntu the
+  a usable Kali image in the store. Switching to Kali requires the Android
+  image currently in `boot_a` to be the one in the store; from Kali the
   switcher archives it first, and from Android, where the store is read-only,
   it refuses instead.
 - An image that identifies as the project's own is never archived as Android.
@@ -299,25 +299,25 @@ The switcher enforces these rules, in this order:
 
 The two kinds of image are told apart by their boot-image header. Header
 version 2 with a 4096-byte page, a 1660-byte header and an embedded device tree
-is the project's Ubuntu image. Header version 3 or 4, with a header of 1580 or
+is the project's Kali image. Header version 3 or 4, with a header of 1580 or
 1584 bytes respectively, is an Android image. Anything else is refused.
 
 **When Android's boot image changes.** Replacing Android's boot image on the
 tablet itself — for example with the KernelSU manager's direct-install action —
-makes it differ from the stored copy, and the switch to Ubuntu is then refused
+makes it differ from the stored copy, and the switch to Kali is then refused
 from Android. Prepare such images on the host instead, and import them from
-Ubuntu before switching:
+Kali before switching:
 
 ```sh
 sudo liuqin-switch import-android /path/to/boot-ksu.img
 ```
 
 If the switch is already blocked, copy `boot_a` off the tablet from Android,
-restore Ubuntu's boot image from a host (see the Fastboot commands below), and
-import the copy from Ubuntu.
+restore Kali's boot image from a host (see the Fastboot commands below), and
+import the copy from Kali.
 
 **When the tablet starts from slot B.** If `boot_a` does not load, the
-bootloader switches to slot B by itself and starts Ubuntu from the fallback
+bootloader switches to slot B by itself and starts Kali from the fallback
 copy. The switcher detects this and refuses to write, because writing `boot_a`
 cannot change what boots next. Repair it from a host in Fastboot mode:
 
@@ -332,7 +332,7 @@ Fastboot writes only the bytes it is sent, and `liuqin-switch` identifies the
 content of `boot_a` by the whole partition, so the image is flashed zero-filled
 to the 192 MiB partition size, as the installer does. The bare image boots as
 well, but leaves the previous tail of the partition behind it, and
-`liuqin-switch verify` then reports an Ubuntu image that is not the one in the
+`liuqin-switch verify` then reports an Kali image that is not the one in the
 store until `liuqin-switch to-ubuntu` rewrites the partition.
 
 An interruption during a write that the switcher cannot catch, such as a power
@@ -342,12 +342,12 @@ loss, has the same outcome and the same repair.
 covered by host-side tests that run it against ordinary files. Neither
 direction of the switch, the read-only mount on Android, nor the cold boot of
 either system from slot A after a switch has been performed on the tablet.
-Ubuntu has booted from slot B on the earlier revision; booting it from slot A,
+Kali has booted from slot B on the earlier revision; booting it from slot A,
 where the bootloader pairs it with slot A's stock `dtbo_a` and `vbmeta_a`, has
 not been tested.
 
 **Upgrading an earlier dual installation.** Installations made by the earlier
-revision boot Ubuntu from slot B and have no switch store. Reinstall the system
+revision boot Kali from slot B and have no switch store. Reinstall the system
 with the current release, keeping `/home`, to move to the new arrangement:
 
 ```sh
@@ -366,20 +366,20 @@ The first Android boot after a dual installation reformats `userdata` and
 
 Root through KernelSU is deliberately not performed by the installer. Produce
 the patched image on the host as described above and either pass it to the
-installer with `--android-boot` or import it from Ubuntu with
+installer with `--android-boot` or import it from Kali with
 `liuqin-switch import-android`. Do not flash it to `boot_a` directly.
 
 **Never use "install to inactive slot" in the KernelSU manager.** The inactive
-slot is slot B, which holds the fallback copy of the Ubuntu boot image.
+slot is slot B, which holds the fallback copy of the Kali boot image.
 
 **Freeze system updates.** A MIUI or HyperOS over-the-air update writes to the
 inactive slot, slot B, and then makes it active. Android cannot start from
-slot B, and the update destroys the fallback copy of the Ubuntu boot image.
+slot B, and the update destroys the fallback copy of the Kali boot image.
 
 **Never run the stock `flash_all` script again.** It writes most images with the
 `_ab` suffix, that is, into both slots at once, and it ends with
 `fastboot set_active a`. Running it after a dual installation overwrites the
-Ubuntu boot chain and returns the tablet to Android only. The same applies to
+Kali boot chain and returns the tablet to Android only. The same applies to
 `flash_all_lock.sh` and `flash_all_except_storage.sh`.
 
 ## Desktop Diagnostics
@@ -412,7 +412,7 @@ verifies that file and refuses to start a root on which it has been modified.
 
 ## Recovery
 
-Returning to Android alone erases the Ubuntu installation and requires a
+Returning to Android alone erases the Kali installation and requires a
 compatible original Fastboot ROM, including its userdata initialization.
 Restoring a boot partition alone is not a complete Android recovery, and it does
 not restore the partition table: use `--restore-partition-table` first if the
@@ -423,13 +423,13 @@ variant. Preserve the anti-rollback checks. Never restore another tablet's
 persist or calibration. Keep the bootloader unlocked while non-stock images
 remain. The original ROM is an upstream input, not duplicated in this repository.
 
-Android recovery still requires independent device testing. Successful Ubuntu
+Android recovery still requires independent device testing. Successful Kali
 installation does not establish that Android recovery has been validated.
 
 ## Explicitly skipping backups during reinstallation
 
 On an existing supported split layout, `--no-backup` can replace `--backup PATH` in a `--keep-home` reinstall command. It explicitly skips boot, persist and GPT backups; it cannot be used for initial partitioning or restoring a partition table. Backups remain the default.
 
-`--keep-home` retains only the separate `/home` filesystem. The Ubuntu system partition is recreated, removing its accounts and fingerprint templates/credentials; create the account and enroll the finger again after installation.
+`--keep-home` retains only the separate `/home` filesystem. The Kali system partition is recreated, removing its accounts and fingerprint templates/credentials; create the account and enroll the finger again after installation.
 
 The complete bundle also includes `liuqin_boot_ubuntu-v0.3.zip`, `dualboot-tools.zip` and the public fingerprint build input. Normal fingerprint use needs no separate application. Extract `dualboot-tools.zip` to use the documented pinned KernelSU download and Android boot patching commands.

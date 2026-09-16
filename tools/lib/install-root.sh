@@ -254,7 +254,7 @@ fi
 } >/mnt/install/native-root/etc/fstab
 chmod 0644 /mnt/install/native-root/etc/fstab
 [ -n "$(/usr/sbin/getcap /mnt/install/native-root/usr/lib/snapd/snap-confine)" ] ||
-	die 'snap-confine capability was not restored'
+	die 'systemd binary missing from extracted rootfs'
 # Verify immutable boot-contract files after extraction and provisioning.
 tail -n +2 /etc/liuqin-native-root.contract | while read -r expected path; do
 	[ -n "$expected" ] || continue

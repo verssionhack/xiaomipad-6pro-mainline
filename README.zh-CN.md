@@ -1,6 +1,6 @@
-# Ubuntu for Xiaomi Pad 6 Pro
+# Kali Linux for Xiaomi Pad 6 Pro
 
-在 Xiaomi Pad 6 Pro 上运行 Ubuntu 26.04 桌面，采用 GNOME 桌面环境与基于上游 Linux 的设备适配内核。[English](README.md)
+在 Xiaomi Pad 6 Pro 上运行 Kali Linux Rolling 桌面，采用 GNOME 桌面环境与基于上游 Linux 的设备适配内核。[English](README.md)
 
 ## 最新版本与近期更新
 
@@ -8,9 +8,9 @@
 
 自首次开源以来，主要更新包括：
 
-- **原生指纹登录**：在 Ubuntu「设置 → 用户」录入，支持锁屏解锁和开机登录；已验证同指通过、异指拒绝，目前限首个账号、一枚指纹。
+- **原生指纹登录**：在 Kali「设置 → 用户」录入，支持锁屏解锁和开机登录；已验证同指通过、异指拒绝，目前限首个账号、一枚指纹。
 - **DP 外接显示**：已验证外屏画面、拔线恢复内屏及接回电脑恢复 USB；其他转接器、DP 音频和高刷新率仍待验证。
-- **双系统与相机**：提供保留 Android 的安装布局和返回 Ubuntu 的 KernelSU 模块，修复原厂固件导致的启动问题；加入后置摄像头实验支持并修复扬声器。双系统验证边界见下方安装说明，相机限制见支持表。
+- **双系统与相机**：提供保留 Android 的安装布局和返回 Kali 的 KernelSU 模块，修复原厂固件导致的启动问题；加入后置摄像头实验支持并修复扬声器。双系统验证边界见下方安装说明，相机限制见支持表。
 - **输入、录音与充电**：修复磁吸键盘触摸板，适配不同触摸面板，加入 USB OTG、单麦克风录音和充电认证；补齐 Waydroid 所需内核配置，Waydroid 整体运行仍属未验收的实验功能。
 
 ## 📮 关注与交流
@@ -27,9 +27,9 @@
 本项目仅适用于 **Xiaomi Pad 6 Pro（liuqin，SM8475）**。其他小米平板型号不适用。
 
 - **数据清除**：解锁 Bootloader 和首次安装会清除用户数据，请提前备份。
-- **容量与布局**：安装器已在已知的 **256 GB 分区布局**完成真机验证，并不代表所有 256 GB 设备均兼容。其他容量、改过分区的设备未验证，不支持安装。安装器会重新划分磁盘尾部：双系统布局下两个系统都从 A 槽启动，单系统布局把 Ubuntu 安装到 B 槽；不要绕过校验。
+- **容量与布局**：安装器已在已知的 **256 GB 分区布局**完成真机验证，并不代表所有 256 GB 设备均兼容。其他容量、改过分区的设备未验证，不支持安装。安装器会重新划分磁盘尾部：双系统布局下两个系统都从 A 槽启动，单系统布局把 Kali 安装到 B 槽；不要绕过校验。
 - **验证范围**：安装与首次设置、旋转、触摸、磁吸键盘（含触摸板）、扬声器、单麦克风录音、USB OTG 主机模式（有线鼠标）、原生指纹登录与 DP 外屏已有真机验证。各功能的范围见下表，并非每次发版都重测全部组合；Android 恢复流程尚未完成独立真机验证。
-- **安装方式**：安装器提供 Ubuntu 单系统布局与保留原厂 Android 的双系统布局。双系统都从 A 槽启动，切换时把另一系统的 boot 镜像写入 `boot_a`。已知 256 GB 开发机已验证 A 槽 Ubuntu、修复原厂固件后的 Android 首次启动，以及调试 Android 下 KernelSU 模块脚本返回 Ubuntu；管理器 WebUI 按钮、普通 Android 启动下的 KernelSU 自动加载和单系统布局仍未验收。详见[安装步骤](docs/INSTALL-TESTING.zh-CN.md)。
+- **安装方式**：安装器提供 Kali 单系统布局与保留原厂 Android 的双系统布局。双系统都从 A 槽启动，切换时把另一系统的 boot 镜像写入 `boot_a`。已知 256 GB 开发机已验证 A 槽 Kali、修复原厂固件后的 Android 首次启动，以及调试 Android 下 KernelSU 模块脚本返回 Kali；管理器 WebUI 按钮、普通 Android 启动下的 KernelSU 自动加载和单系统布局仍未验收。详见[安装步骤](docs/INSTALL-TESTING.zh-CN.md)。
 - **恢复准备**：安装前请准备对应的原厂固件，并阅读[数据与恢复说明](docs/FLASHING.zh-CN.md#数据与恢复)。
 - **功能限制**：部分硬件功能尚不完整，请先查看下方硬件支持表。
 
@@ -42,7 +42,7 @@
 
 | 我想要 | 入口 |
 |---|---|
-| 安装 Ubuntu | [安装指南](docs/FLASHING.zh-CN.md) |
+| 安装 Kali Linux | [安装指南](docs/FLASHING.zh-CN.md) |
 | 自行编译内核和设备组件 | [构建指南](docs/BUILD.zh-CN.md) |
 | 恢复 Android | [数据与恢复说明](docs/FLASHING.zh-CN.md#数据与恢复) |
 
@@ -66,7 +66,7 @@
 
 | 功能 | 器件 / 实现 | 状态 | 范围与限制 |
 |---|---|---|---|
-| SoC / CPU | Qualcomm Snapdragon 8+ Gen 1（SM8475），ARM64 | ✅ 可用 | 主线内核启动与 Ubuntu 桌面运行；不代表全部节能状态已验证 |
+| SoC / CPU | Qualcomm Snapdragon 8+ Gen 1（SM8475），ARM64 | ✅ 可用 | 主线内核启动与 Kali Linux 桌面运行；不代表全部节能状态已验证 |
 | GPU / 桌面合成 | Adreno 730 / Freedreno / Mesa | ✅ 可用 | 桌面硬件加速；部分应用仍需渲染兼容设置 |
 | 内置存储 | UFS / ext4 | ✅ 可用 | 持久系统与软件包安装；安装器仅面向已知 256 GB 布局 |
 | 内置显示 | Novatek NT36532 / 双 DSI / DSC | ✅ 可用 | 2880 x 1800，120 Hz；其他刷新率未逐项验证 |
@@ -122,10 +122,10 @@
 
 ## 使用与维护
 
-Ubuntu 软件包通过 APT 管理。项目内核与设备组件的更新方式将随安装版本说明，
+Kali Linux 软件包通过 APT 管理。项目内核与设备组件的更新方式将随安装版本说明，
 不要混用不同版本的启动镜像和系统组件。
 
-如需在 Ubuntu 中运行 Android 应用，可使用 Waydroid；所需内核配置已内置，
+如需在 Kali Linux 中运行 Android 应用，可使用 Waydroid；所需内核配置已内置，
 见 [Waydroid 支持](docs/WAYDROID.zh-CN.md)。
 
 充电功率由厂商充电器认证路径协商，见 [快充](docs/FASTCHARGE.zh-CN.md)。
@@ -147,7 +147,7 @@ Ubuntu 软件包通过 APT 管理。项目内核与设备组件的更新方式�
 ## 致谢与许可证
 
 本项目基于 [sm8450-mainline](https://github.com/sm8450-mainline/linux) 的内核工作，
-并使用 Ubuntu、GNOME、Freedreno 和 Linux Qualcomm 社区的成果。
+并使用 Kali Linux、GNOME、Freedreno 和 Linux Qualcomm 社区的成果。
 
 除文件另有声明外，项目原创代码采用 MIT 许可证。Linux 内核及第三方组件保留各自许可证；
 固件适用其权利人的授权条款。详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。

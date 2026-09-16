@@ -29,8 +29,8 @@ PARTNAME 解析目标分区。型号、槽位或会话身份无法确认时，�
 
 ## 数据与恢复
 
-单系统布局把 Android userdata 分区的空间交给 Ubuntu；双系统布局缩小该分区，
-在 Ubuntu 旁保留 Android。两种首次安装都会清除数据，解锁 Bootloader 也会清除用户数据。
+单系统布局把 Android userdata 分区的空间交给 Kali；双系统布局缩小该分区，
+在 Kali 旁保留 Android。两种首次安装都会清除数据，解锁 Bootloader 也会清除用户数据。
 
 安装前需要：
 
@@ -43,15 +43,15 @@ PARTNAME 解析目标分区。型号、槽位或会话身份无法确认时，�
 镜像或校准数据。
 
 恢复 Android 需要还原适配的原厂固件，并为 Android 重新准备 userdata。
-仅替换 boot 镜像不能撤销 Ubuntu 安装。设备上仍有非原厂启动镜像时，应保持
+仅替换 boot 镜像不能撤销 Kali Linux 安装。设备上仍有非原厂启动镜像时，应保持
 Bootloader 解锁。
 
 ## 双系统
 
 双系统布局下两个系统都从 A 槽启动。切换时把另一系统的 boot 镜像写入 `boot_a`，
-回读核对后重启平板；未使用的镜像保存在 Ubuntu 根文件系统上。切换不会改变活动槽；
-`boot_b` 保存 Ubuntu boot 镜像的一份副本，`boot_a` 无法加载时由 Bootloader 自动使用。
-Ubuntu 提供"重启到 Android"入口，Android 通过 KernelSU 模块提供"Reboot to Ubuntu"按钮。
+回读核对后重启平板；未使用的镜像保存在 Kali 根文件系统上。切换不会改变活动槽；
+`boot_b` 保存 Kali boot 镜像的一份副本，`boot_a` 无法加载时由 Bootloader 自动使用。
+Kali 提供"重启到 Android"入口，Android 通过 KernelSU 模块提供"Reboot to Kali"按钮。
 
 两个方向的切换均尚未经真机验证。命令、安全规则与修复方法见
 [双系统切换](INSTALL-TESTING.zh-CN.md#双系统切换)。

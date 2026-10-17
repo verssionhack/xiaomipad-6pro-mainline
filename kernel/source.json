@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/yzddmr6/linux-sm8450-liuqin.git",
-  "branch": "usb_test",
+  "branch": "release/v0.6.0-dp-fingerprint",
   "upstream_url": "https://github.com/sm8450-mainline/linux.git",
   "upstream_base": "a19585977c11fa662435b607cb9ff4ac7133092e",
-  "commit": "87f74dc6df759e4c4688d70e7d86c0061a01edd5",
-  "config_sha256": "2e4eceab92608ad112496556b7f89e4f5dac88b21b34e5404ab6782c2e478ed7",
+  "commit": "fe81794b5e1b8a3f11a165f3acbfdb8fa671dbb3",
+  "config_sha256": "9de15a325ada3cb15a9e05b5eeaf8feac6e5bf5ca039144b6cf76299ddcbbd9d",
   "config_fragments": [
     "device/configs/liuqin-firstboot.config",
     "device/configs/liuqin-sandbox.config",
@@ -13,7 +13,9 @@
     "device/configs/liuqin-sensors.config",
     "device/configs/liuqin-keyboard.config",
     "device/configs/liuqin-trim.config",
-    "device/configs/liuqin-waydroid.config"
+    "device/configs/liuqin-waydroid.config",
+    "device/configs/liuqin-camera.config",
+    "device/configs/liuqin-fingerprint.config"
   ],
   "dtb": "qcom/sm8475-xiaomi-liuqin.dtb"
 }

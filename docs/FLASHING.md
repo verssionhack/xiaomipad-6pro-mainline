@@ -13,8 +13,8 @@ Xiaomi Pad 6 Pro, codename `liuqin`, SM8475. Other Xiaomi Pad models are not
 compatible. Initial installation and first boot have been tested on a **256 GB
 unit**. Android recovery has not yet been independently validated. The 128 GB
 and 512 GB capacity variants are admitted by the rules below but have not been
-tested on real hardware; modified layouts and slot-B installation are not
-supported. Do not change constants or bypass checks to force an installation.
+tested on real hardware; modified layouts are not supported. Do not change
+constants or bypass checks to force an installation.
 
 The bootloader must be unlocked and slot A active. Device-side checks require
 these Linux sysfs values (capacities in 512-byte sectors, not filesystem
@@ -34,9 +34,10 @@ recovery or replace real installation testing.
 
 ## Data and Recovery
 
-Kali Linux will use the Android userdata partition. Initial installation is
-destructive and does not provide Android dual boot. Unlocking the bootloader
-also erases user data.
+The Linux-only layout gives Kali the space of the Android userdata partition.
+The dual-boot layout shrinks that partition and keeps Android alongside Kali.
+Either initial installation is destructive, and unlocking the bootloader also
+erases user data.
 
 Before installation:
 
@@ -53,6 +54,20 @@ Returning to Android requires restoring the appropriate stock firmware and
 preparing userdata for Android. Replacing only the boot image does not undo an
 Kali Linux installation. Keep the bootloader unlocked while non-stock boot images
 remain installed.
+
+## Dual Boot
+
+In the dual-boot layout both systems boot from slot A. Switching writes the
+other system's boot image into `boot_a`, verifies it by reading it back, and
+restarts the tablet; the image that is not in use is kept on the Kali root
+filesystem. The active slot is never changed by a switch, and `boot_b` holds a
+copy of the Kali boot image that the bootloader uses on its own if `boot_a`
+does not load. Kali offers a **Reboot to Android** entry, and Android offers
+a **Reboot to Kali** button through a KernelSU module.
+
+Switching in either direction has not yet been validated on hardware. See
+[Switching Between the Systems](INSTALL-TESTING.md#switching-between-the-systems)
+for the commands, the safety rules and the repair procedure.
 
 ## Release Bundle
 

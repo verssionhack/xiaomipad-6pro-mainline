@@ -114,7 +114,15 @@ curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
 echo 'deb [signed-by=/usr/share/keyrings/google-linux.gpg] http://dl.google.com/linux/chrome/deb stable main' \
 	>/etc/apt/sources.list.d/google-chrome.list
 apt-get -c /tmp/liuqin-apt.conf update >/dev/null
-apt-get -c /tmp/liuqin-apt.conf install -y --no-install-recommends libqrtr1 libprotobuf-c1 >/dev/null
+# The camera application and its codec plugins are image content, not
+# dependencies of liuqin-device-support: removing Snapshot or a codec must
+# never take the device units with it.  ugly/libav carry the H.264 encoder
+# and decoder that Snapshot recording and in-app playback use; libcamera-tools
+# (cam) and v4l-utils (media-ctl, v4l2-ctl) are the checks docs/CAMERA.md
+# tells users to run.
+apt-get -c /tmp/liuqin-apt.conf install -y --no-install-recommends libqrtr1 libprotobuf-c1 \
+	gnome-snapshot libcamera-ipa gstreamer1.0-libcamera gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
+	libcamera-tools v4l-utils >/dev/null
 
 # Fast-dev mode: skip apt-get installs of the Kali toolset, GNOME stack, and
 # locales.  These are only needed for the release image; the initramfs, kernel
@@ -201,11 +209,15 @@ dpkg -i /tmp/liuqin-debs/liuqin-firmware_*_all.deb \
 	/tmp/liuqin-debs/liuqin-device-support_*_arm64.deb \
 	/tmp/liuqin-debs/liuqin-sensors_*_arm64.deb \
 	/tmp/liuqin-debs/liuqin-kernel_*_arm64.deb \
+	$(find /tmp/liuqin-debs -maxdepth 1 -name 'liuqin-fingerprint_*_arm64.deb' -print) \
 	/tmp/liuqin-debs/liuqin-device_*_arm64.deb
 dpkg --audit
 for pkg in liuqin-firmware liuqin-device-support liuqin-sensors liuqin-kernel liuqin-device; do
 	dpkg-query -W -f='${Status}\n' "$pkg" | grep -qx 'install ok installed'
 done
+if ls /tmp/liuqin-debs/liuqin-fingerprint_*_arm64.deb >/dev/null 2>&1; then
+	dpkg-query -W -f='${Status}\n' liuqin-fingerprint | grep -qx 'install ok installed'
+fi
 EOF
 	chmod 0755 "$root/root/native-assemble.sh"
 	mkdir -p "$apt_cache/lists" "$apt_cache/archives" \
@@ -420,6 +432,11 @@ END {
 	# --- per-device and first-boot boundaries ----------------------------------
 	[ ! -e "$root/var/lib/liuqin-private" ] ||
 		die 'per-device private data must not be in the generic tree'
+	for private in var/lib/fprint var/lib/liuqin-fingerprint; do
+		if [ -d "$root/$private" ] && find "$root/$private" -type f | grep -q .; then
+			die "fingerprint private state must not be in the generic tree: $private"
+		fi
+	done
 	if find "$root/usr/lib/firmware/cirrus" -name '*-calr.bin' | grep -q .; then
 		die 'per-device cirrus calibration must not be in the generic tree'
 	fi

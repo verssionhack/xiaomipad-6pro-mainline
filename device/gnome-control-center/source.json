@@ -1,6 +1,6 @@
 {
   "package": "gnome-control-center",
-  "version": "1:50.3-1",
+"version": "1:50.3-1",
   "base_url": "https://archive.kali.org/kali/pool/main/g/gnome-control-center/",
   "archives": {
     "gnome-control-center_50.3.orig.tar.xz": "06eebb0fd3056c4d8d78bbd3754c96108f381d70b760da423c5024946944287c",

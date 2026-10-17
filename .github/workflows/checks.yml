@@ -18,18 +18,39 @@ jobs:
           from pathlib import Path
           for path in Path('tools').rglob('*.py'):
               ast.parse(path.read_text(), filename=str(path))
+          for path in sorted(Path('device/gnome-overlay/usr/local/libexec').iterdir()):
+              if path.is_file() and path.read_bytes().startswith(b'#!/usr/bin/env python3'):
+                  ast.parse(path.read_text(), filename=str(path))
           for path in Path('tools').rglob('*.sh'):
               subprocess.run(['sh', '-n', str(path)], check=True)
           PY
       - name: Installer offline checks
         run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y gdisk
           python3 tests/installer.py
+          python3 tests/installer-layout.py
           sudo python3 tests/rootfs-archive.py
       - name: Persistent-root fail-closed policy
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y busybox-static
           sh tests/persistent-root.sh
+      - name: GNOME storage guard policy
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y busybox-static
+          sh tests/storage-guard.sh
+      - name: Device-side layout script
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y busybox-static
+          sh tests/install-layout.sh
+      - name: Device-side home preservation
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y busybox-static e2fsprogs
+          sh tests/install-root.sh
       - name: Sensor startup policy
         run: |
           sudo apt-get update

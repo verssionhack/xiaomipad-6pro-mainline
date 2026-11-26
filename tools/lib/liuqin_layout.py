@@ -43,6 +43,7 @@ ALIGNMENT = 4 * MIB
 USERDATA_NAME = 'userdata'
 ROOT_NAME = 'linux_root'
 HOME_NAME = 'linux_home'
+MYSWAP_NAME = 'myswap'
 ROOT_LABEL = 'LIUQIN_ROOT'
 HOME_LABEL = 'LIUQIN_HOME'
 METADATA_NAME = 'metadata'
@@ -257,26 +258,45 @@ def valid_geometry(disk):
     return True
 
 
+def trailing_myswap(disk):
+    """Return the optional trailing Kali myswap partition, or None."""
+    if disk.partitions and disk.partitions[-1].name == MYSWAP_NAME:
+        return disk.partitions[-1]
+    return None
+
+
+def tail_region_end(disk):
+    """Exclusive byte offset of the tail region before any trailing myswap."""
+    myswap = trailing_myswap(disk)
+    return myswap.start if myswap is not None else disk.usable_end
+
+
 def classify(disk):
     """Recognize preserved factory partitions plus a valid stock or split tail.
 
     Names, ordering and nonoverlapping geometry identify the layout. Capacity
     variants may use other partition numbers and different super/tail sizes.
+    An optional trailing Kali ``myswap`` partition is preserved untouched.
     """
     if not valid_geometry(disk):
         return 'unknown'
     preserved = [row[3] for row in STOCK_TABLE if row[3] != USERDATA_NAME]
     if [p.name for p in disk.partitions[:len(preserved)]] != preserved:
         return 'unknown'
-    tail = disk.partitions[len(preserved):]
+    tail = list(disk.partitions[len(preserved):])
+    myswap = tail.pop() if tail and tail[-1].name == MYSWAP_NAME else None
+    region_end_sector = (myswap.first_sector - 1) if myswap is not None else disk.last_usable
     if [p.name for p in tail] == [USERDATA_NAME]:
-        return 'stock' if tail[0].last_sector == disk.last_usable else 'unknown'
+        if myswap is None:
+            return 'stock' if tail[0].last_sector == disk.last_usable else 'unknown'
+        gap = myswap.first_sector - tail[0].last_sector - 1
+        return 'stock' if 0 <= gap <= ALIGNMENT // disk.sector_size else 'unknown'
     if [p.name for p in tail] not in ([ROOT_NAME, HOME_NAME], [USERDATA_NAME, ROOT_NAME, HOME_NAME]):
         return 'unknown'
     root, home = tail[-2:]
     if (root.size < MIN_ROOT or home.size < MIN_HOME or
             root.start % ALIGNMENT or home.start % ALIGNMENT or
-            root.end != home.start or home.last_sector != disk.last_usable):
+            root.end != home.start or home.last_sector != region_end_sector):
         return 'unknown'
     if len(tail) == 3 and (tail[0].size < MIN_ANDROID or tail[0].end != root.start):
         return 'unknown'
@@ -289,15 +309,18 @@ def check_stock_device(disk):
         raise LayoutError(
             f'the disk reports {disk.sector_size}-byte logical sectors, not '
             f'{DEVICE_SECTOR_SIZE} —— 该设备不是受支持的小米平板 6 Pro（liuqin）')
-    if len(disk.partitions) != STOCK_PARTITION_COUNT:
+    myswap = trailing_myswap(disk)
+    expected_count = STOCK_PARTITION_COUNT + (1 if myswap is not None else 0)
+    if len(disk.partitions) != expected_count:
         raise LayoutError(
-            f'the stock table has {STOCK_PARTITION_COUNT} partitions, this disk has '
+            f'the stock table has {expected_count} partitions, this disk has '
             f'{len(disk.partitions)} —— 分区布局已被修改，拒绝继续')
     userdata = disk.by_name(USERDATA_NAME)
-    if userdata is None or disk.partitions[-1] is not userdata:
+    last_before_swap = disk.partitions[-2] if myswap is not None else disk.partitions[-1]
+    if userdata is None or last_before_swap is not userdata:
         raise LayoutError('userdata is not the last partition on the disk'
                           ' —— 分区布局已被修改，拒绝继续')
-    if userdata.last_sector != disk.last_usable:
+    if myswap is None and userdata.last_sector != disk.last_usable:
         raise LayoutError('userdata does not run to the last usable sector'
                           ' —— 分区布局已被修改，拒绝继续')
     if classify(disk) != 'stock':
@@ -365,7 +388,7 @@ def plan_layout(disk, mode, android, root, keep_home=False):
     if userdata is None:
         raise LayoutError('the partition table has no userdata partition')
     region_start = userdata.start
-    region_end = disk.usable_end
+    region_end = tail_region_end(disk)
     region = region_end - region_start
     if mode == 'dual' and android == 0:
         raise LayoutError('dual layout needs a non-zero --android-size; use'

@@ -610,7 +610,7 @@ def main(argv=None):
                   ' state requires first setup. Fingerprints must be enrolled again.')
         else:
             layout.check_stock_device(disk)
-            region = disk.usable_end - disk.by_name(layout.USERDATA_NAME).start
+            region = layout.tail_region_end(disk) - disk.by_name(layout.USERDATA_NAME).start
             android, root = layout.resolve_sizes(args.layout, args.android_size, args.root_size, region)
             plan = layout.plan_layout(disk, args.layout, android, root)
             print(plan.table(), flush=True)
@@ -802,7 +802,7 @@ def confirm_plan(expected, actual):
     if [item.name for item in expected.entries] != [item.name for item in actual.entries]:
         raise RuntimeError('the computed layout has a different shape from the confirmed one')
     for one, two in zip(expected.entries, actual.entries):
-        if one.action != two.action or (one.name != layout.HOME_NAME and one.size != two.size):
+        if one.action != two.action or (one.action != 'delete' and one.name != layout.HOME_NAME and one.size != two.size):
             raise RuntimeError(
                 'the tablet\'s partition table does not produce the layout that was confirmed '
                 f'({one.name}: {one.action} {one.size} confirmed, {two.action} {two.size} '

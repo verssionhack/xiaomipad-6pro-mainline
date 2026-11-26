@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Program the Xiaomi Pad 6 Pro Nanosic keyboard's passive NFC tag."""
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SYSFS_NFC = Path("/sys/bus/i2c/devices/4-004c/nfc_ndef")
+
+# Xiaomi Onehop NFC tag payload framing (from HyperOS OnehopInfo.java)
+ONEHOP_PROTOCOL_ID = bytes([0x27, 0x17])
+ONEHOP_PREFIX = bytes([
+    0x08, 0x01, 0x10, 0x0d, 0x22, 0x01, 0x03, 0x2a, 0x09,
+    *b"MI-NFCTAG", 0x38, 0x0f, 0x4a,
+])
+ONEHOP_SUFFIX = bytes([0x6a, 0x02, 0xfa, 0x7f])
+
+URI_PREFIXES = [
+    ("http://www.", 0x01), ("https://www.", 0x02),
+    ("http://", 0x03), ("https://", 0x04),
+    ("tel:", 0x05), ("mailto:", 0x06),
+]
+
+
+def detect_bt_mac() -> str:
+    try:
+        out = subprocess.check_output(["bluetoothctl", "list"], text=True, stderr=subprocess.DEVNULL)
+        m = re.search(r"([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", out)
+        if m:
+            return m.group(1).upper()
+    except Exception:
+        pass
+    try:
+        out = subprocess.check_output(["hciconfig", "hci0"], text=True, stderr=subprocess.DEVNULL)
+        m = re.search(r"BD Address:\s*([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})", out)
+        if m:
+            return m.group(1).upper()
+    except Exception:
+        pass
+    raise SystemExit("Could not detect local Bluetooth MAC; pass --onehop AA:BB:CC:DD:EE:FF")
+
+
+def build_onehop(bt_mac: str) -> bytes:
+    action_suffix = b"MIRROR"
+    mac_bytes = bt_mac.upper().encode("utf-8")
+    ext_ability = bytes([0x01])
+    tlv = (
+        bytes([101, len(action_suffix)]) + action_suffix
+        + bytes([1, len(mac_bytes)]) + mac_bytes
+        + bytes([121, len(ext_ability)]) + ext_ability
+    )
+    action = b"TAG_DISCOVERED"
+    app = ONEHOP_PROTOCOL_ID + (8).to_bytes(4, "big") + bytes([0, len(action)]) + action + tlv
+    body = ONEHOP_PREFIX + bytes([len(app)]) + app + ONEHOP_SUFFIX
+    return bytes([0x0a, len(body)]) + body
+
+
+def build_ndef_uri(url: str) -> bytes:
+    code = 0x00
+    rest = url
+    for prefix, pcode in URI_PREFIXES:
+        if url.startswith(prefix):
+            code = pcode
+            rest = url[len(prefix):]
+            break
+    payload = bytes([code]) + rest.encode("utf-8")
+    # Standard NDEF Short Record (MB=1, ME=1, SR=1, TNF=1 Well-Known, Type='U')
+    rec = bytes([0xd1, 0x01, len(payload), ord("U")]) + payload
+    return bytes([0x03, len(rec)]) + rec + bytes([0xfe])
+
+
+def build_ndef_text(text: str, lang: str = "en") -> bytes:
+    lb = lang.encode("ascii")
+    payload = bytes([len(lb)]) + lb + text.encode("utf-8")
+    rec = bytes([0xd1, 0x01, len(payload), ord("T")]) + payload
+    return bytes([0x03, len(rec)]) + rec + bytes([0xfe])
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--onehop", nargs="?", const="AUTO", metavar="BT_MAC",
+                   help="Write Xiaomi Onehop payload (default: local hci0 Bluetooth MAC)")
+    g.add_argument("--url", help="Write standard NDEF URI record (e.g. https://example.com)")
+    g.add_argument("--text", help="Write standard NDEF Text record")
+    g.add_argument("--raw", type=Path, help="Write raw payload bytes from file")
+    args = ap.parse_args()
+
+    if args.onehop is not None:
+        mac = detect_bt_mac() if args.onehop == "AUTO" else args.onehop
+        data = build_onehop(mac)
+        desc = f"Xiaomi Onehop (BT MAC {mac})"
+    elif args.url is not None:
+        data = build_ndef_uri(args.url)
+        desc = f"NDEF URI ({args.url})"
+    elif args.text is not None:
+        data = build_ndef_text(args.text)
+        desc = f"NDEF Text ({args.text!r})"
+    else:
+        data = args.raw.read_bytes()
+        desc = f"raw ({args.raw})"
+
+    if len(data) > 240:
+        raise SystemExit(f"Payload too large ({len(data)} > 240 bytes)")
+    if not SYSFS_NFC.exists():
+        raise SystemExit(f"{SYSFS_NFC} not found (needs updated hid-nanosic kernel)")
+
+    SYSFS_NFC.write_bytes(data)
+    print(f"Wrote {len(data)} bytes to keyboard NFC tag: {desc}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

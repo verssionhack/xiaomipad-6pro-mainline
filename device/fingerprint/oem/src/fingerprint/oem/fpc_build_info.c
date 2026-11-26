@@ -723,20 +723,39 @@ static int wait_finger_lost(int fd, uint32_t session, int power_fd)
 		return 0;
 	if (clear_pending_irq(power_fd, "before_up"))
 		return -1;
-	for (unsigned int attempt = 0; attempt < 600; attempt++) {
+	for (unsigned int attempt = 0; attempt < 150; attempt++) {
+		struct pollfd event = { .fd = power_fd, .events = POLLIN };
+		int pr;
+
 		status = query(fd, session, SENSOR_WAIT_FINGER_LOST);
 		if (status < 0)
 			return -1;
 		if (status)
 			return status;
-		if (wait_sensor_irq(power_fd, "up", 30000))
+		/* Poll in short 200 ms slices so a missed or raced lift IRQ
+		 * falls through to SENSOR_CHECK_FINGER_LOST instead of stalling
+		 * enrollment for 30 seconds. */
+		do {
+			pr = poll(&event, 1, 200);
+		} while (pr < 0 && errno == EINTR && !operation_cancelled);
+		if (operation_cancelled) {
+			fprintf(stderr, "oem_operation_cancelled=1\n");
 			return -1;
-		status = query(fd, session, SENSOR_CHECK_FINGER_STATE);
-		if (status < 0)
+		}
+		if (pr < 0) {
+			fprintf(stderr, "finger_irq_failed=up poll_result=%d revents=0x%x errno=%d\n",
+				pr, event.revents, errno);
 			return -1;
-		if (!status) {
-			usleep(50000);
-			continue;
+		}
+		if (pr == 1 && (event.revents & POLLIN)) {
+			printf("finger_irq=up\n");
+			status = query(fd, session, SENSOR_CHECK_FINGER_STATE);
+			if (status < 0)
+				return -1;
+			if (!status) {
+				usleep(50000);
+				continue;
+			}
 		}
 		status = query(fd, session, SENSOR_CHECK_FINGER_LOST);
 		if (status < 0)
@@ -745,7 +764,7 @@ static int wait_finger_lost(int fd, uint32_t session, int power_fd)
 			return 0;
 		usleep(50000);
 	}
-	fprintf(stderr, "finger_lost_wait_exhausted=600\n");
+	fprintf(stderr, "finger_lost_wait_exhausted=150\n");
 	return -1;
 }
 

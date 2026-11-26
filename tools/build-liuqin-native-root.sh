@@ -208,9 +208,11 @@ PROMPT='%F{cyan}%n@%m%f %F{green}%~%f %F{red}%#%f '
 ZSHRC
 chown 0:0 /root/.zshrc
 chmod 0644 /root/.zshrc
-# Default user shell & skel dotfiles (zsh + autosuggestions/highlighting + toprc)
-sed -i 's|^DSHELL=.*|DSHELL=/usr/bin/zsh|' /etc/adduser.conf 2>/dev/null || true
-sed -i 's|^SHELL=.*|SHELL=/usr/bin/zsh|' /etc/default/useradd 2>/dev/null || true
+# Default user shell, video/render groups (for libcamera/WirePlumber before seat ACL), & skel dotfiles
+sed -i 's|^#*DSHELL=.*|DSHELL=/usr/bin/zsh|' /etc/adduser.conf 2>/dev/null || true
+sed -i 's|^#*ADD_EXTRA_GROUPS=.*|ADD_EXTRA_GROUPS=1|' /etc/adduser.conf 2>/dev/null || true
+sed -i 's|^#*EXTRA_GROUPS=.*|EXTRA_GROUPS="users video render audio input"|' /etc/adduser.conf 2>/dev/null || true
+sed -i 's|^#*SHELL=.*|SHELL=/usr/bin/zsh|' /etc/default/useradd 2>/dev/null || true
 if [ -f /usr/share/liuqin/skel/zshrc ]; then
 	install -m 0644 /usr/share/liuqin/skel/zshrc /etc/skel/.zshrc
 fi

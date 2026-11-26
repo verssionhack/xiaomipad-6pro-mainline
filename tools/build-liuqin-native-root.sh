@@ -361,7 +361,7 @@ END {
 	sensors_src=$project_root/device/sensors-overlay
 	tree_sha=$(cd "$sensors_src" && find . -type f | LC_ALL=C sort |
 		xargs sha256sum | sha256sum | cut -d' ' -f1)
-	[ "$tree_sha" = ee08d8c97f055879a40628672be698c4a3c26691863b1c9a505a08a06926013c ] ||
+	[ "$tree_sha" = 4c8fbb79c2ba8cfca90a16d3d9e63e2fc7ef90937e51c770f69d2b669e9843aa ] ||
 		die 'sensors overlay tree identity mismatch'
 	( cd "$sensors_src" && find . -mindepth 1 \( -type f -o -type l \) -printf '%P\n' |
 		LC_ALL=C sort ) | while IFS= read -r rel; do

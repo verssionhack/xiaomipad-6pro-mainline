@@ -61,8 +61,8 @@ done <"$mounts"
 # myswap swap partition (same UFS LUN as root) must stay read-write, so it is
 # tracked as an "sdaN" string the block loop below can match directly.
 skip_myswap=
-if [ -r /tmp/liuqin-myswap-dev ]; then
-	skip_myswap=$(cat /tmp/liuqin-myswap-dev)
+if [ -r /run/liuqin-myswap-dev ]; then
+	skip_myswap=$(cat /run/liuqin-myswap-dev)
 elif [ -e /dev/disk/by-partlabel/myswap ]; then
 	mswap_dev=$(readlink -f /dev/disk/by-partlabel/myswap 2>/dev/null || true)
 	if [ -n "$mswap_dev" ] && echo "$mswap_dev" | grep -q '^/dev/sda[0-9]'; then

@@ -240,7 +240,7 @@ storage_resolve_target() {
 		case "$storage_myswap_name" in sda) continue ;; esac
 		case "$storage_myswap_name" in "$storage_target_name") continue ;; esac
 		[ "$(storage_value "$storage_sys_block/$storage_myswap_name/uevent" 2>/dev/null | grep -c 'PARTLABEL=myswap' || true)" -ge 1 ] || continue
-		echo "$storage_myswap_name" > /tmp/liuqin-myswap-dev 2>/dev/null || true
+		echo "$storage_myswap_name" > /run/liuqin-myswap-dev 2>/dev/null || true
 		break
 	done
 	storage_partlabel_link=$storage_dev_root/disk/by-partlabel/linux_root

@@ -562,23 +562,26 @@ for hw_revision in hw2.0 hw2.1; do
 		"$staging/lib/firmware/ath11k/WCN6855/$hw_revision/board.bin"
 	chmod 0644 "$staging/lib/firmware/ath11k/WCN6855/$hw_revision/board.bin"
 done
-printf '%s\n' "$wlan_firmware_sha256" | while read -r _ firmware_name; do
-	cp "$wlan_firmware_dir/$firmware_name" \
-		"$staging/lib/firmware/ath11k/WCN6855/hw2.0/$firmware_name"
-	chmod 0644 "$staging/lib/firmware/ath11k/WCN6855/hw2.0/$firmware_name"
-	ln -s "../hw2.0/$firmware_name" \
-		"$staging/lib/firmware/ath11k/WCN6855/hw2.1/$firmware_name"
-done
-
 if [ "$root_profile" = gnome ] || [ "$root_profile" = native ]; then
-	for wlan_revision in hw2.0 hw2.1; do
-		for wlan_name in amss.bin m3.bin board-2.bin regdb.bin; do
-			install -D -m 0644 "$wlan_hsp2_tuple/$wlan_revision/$wlan_name" \
-				"$staging/lib/firmware/updates/ath11k/WCN6855/$wlan_revision/$wlan_name"
-		done
+	# Keep one physical copy of the HSP2 tuple under updates/.../hw2.0 and
+	# symlink hw2.1 -> hw2.0 (both revisions are verified identical above).
+	# Skip the shadowed upstream .zst blobs under ath11k/WCN6855/hw2.0/ since
+	# firmware/updates/ always takes precedence.
+	for wlan_name in amss.bin m3.bin board-2.bin regdb.bin; do
+		install -D -m 0644 "$wlan_hsp2_tuple/hw2.0/$wlan_name" \
+			"$staging/lib/firmware/updates/ath11k/WCN6855/hw2.0/$wlan_name"
 	done
+	ln -s hw2.0 "$staging/lib/firmware/updates/ath11k/WCN6855/hw2.1"
 	install -D -m 0644 "$audio_topology" \
 		"$staging/lib/firmware/qcom/sm8450/Xiaomi-Pad-6-Pro-tplg.bin"
+else
+	printf '%s\n' "$wlan_firmware_sha256" | while read -r _ firmware_name; do
+		cp "$wlan_firmware_dir/$firmware_name" \
+			"$staging/lib/firmware/ath11k/WCN6855/hw2.0/$firmware_name"
+		chmod 0644 "$staging/lib/firmware/ath11k/WCN6855/hw2.0/$firmware_name"
+		ln -s "../hw2.0/$firmware_name" \
+			"$staging/lib/firmware/ath11k/WCN6855/hw2.1/$firmware_name"
+	done
 fi
 
 # cfg80211 is built in and requests its signed regulatory database while still

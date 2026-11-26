@@ -94,12 +94,18 @@ LIUQIN_STORAGE_MODE=persistent LIUQIN_ROOT_PROFILE=native LIUQIN_EMBED_ROOTFS=0 
 	NATIVE_ROOT_CONTRACT="$out_dir/native-root.contract" NATIVE_ROOT_MANIFEST="$native_root_hashes" \
 	OUT_DIR="$out_dir/initramfs" sh "$project_root/tools/lib/build-initramfs.sh"
 
-python3 - "$out_dir/initramfs/liuqin-firstboot.cpio.gz" "$out_dir/liuqin-firstboot.cpio.gz" <<'PY'
+if command -v zstd >/dev/null 2>&1 && grep -qx 'CONFIG_RD_ZSTD=y' "$kernel_out/.config"; then
+	ramdisk="$out_dir/liuqin-firstboot.cpio.zst"
+	gzip -dc "$out_dir/initramfs/liuqin-firstboot.cpio.gz" | zstd -T0 -9 -q -f -o "$ramdisk"
+else
+	ramdisk="$out_dir/liuqin-firstboot.cpio.gz"
+	python3 - "$out_dir/initramfs/liuqin-firstboot.cpio.gz" "$ramdisk" <<'PY'
 import gzip, sys
 from pathlib import Path
 raw = gzip.decompress(Path(sys.argv[1]).read_bytes())
 Path(sys.argv[2]).write_bytes(gzip.compress(raw, compresslevel=1, mtime=0))
 PY
+fi
 
 # ABL takes the kernel command line from /chosen; keep the boot header empty.
 python3 - "$cmdline" "$out_dir/cmdline-overlay.dts" <<'PY'
@@ -112,7 +118,7 @@ PY
 "$fdtoverlay" -i "$raw_dtb" -o "$out_dir/input.dtb" "$out_dir/cmdline-overlay.dtbo"
 
 KERNEL_OUT="$kernel_out" IMAGE="$image" DTB="$out_dir/input.dtb" \
-	RAMDISK="$out_dir/liuqin-firstboot.cpio.gz" DTC="$dtc" FDTOVERLAY="$fdtoverlay" \
+	RAMDISK="$ramdisk" DTC="$dtc" FDTOVERLAY="$fdtoverlay" \
 	MKBOOTIMG_DIR="$mk_dir" STOCK_OVERLAY_DIR="$stock_overlay_dir" STOCK_BASE_DIR="$stock_base_dir" \
 	ABL_OVERLAY_SINK=1 ABL_DTB02_IDS=0 CMDLINE="$cmdline" HEADER_CMDLINE= \
 	OUT_DIR="$out_dir/boot" sh "$project_root/tools/lib/build-bootimg.sh"
@@ -126,7 +132,7 @@ mv "$out_dir/boot/boot-liuqin-firstboot.img" "$out_dir/boot-liuqin-native.img"
 	printf 'raw_dtb_sha256=%s\n' "$(sha "$raw_dtb")"
 	printf 'native_root_hashes_sha256=%s\n' "$(sha "$native_root_hashes")"
 	printf 'contract_sha256=%s\n' "$(sha "$out_dir/native-root.contract")"
-	printf 'ramdisk_sha256=%s\n' "$(sha "$out_dir/liuqin-firstboot.cpio.gz")"
+	printf 'ramdisk_sha256=%s\n' "$(sha "$ramdisk")"
 	printf 'boot_sha256=%s\n' "$(sha "$out_dir/boot-liuqin-native.img")"
 } >"$out_dir/native-boot.identity"
 cat "$out_dir/native-boot.identity"

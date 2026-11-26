@@ -443,8 +443,8 @@ cp "$source_dir/init" "$staging/init"
 # Persistent roots need the distro checker before their first writable mount.
 # UBUNTU_DESKTOP_ROOT is already a fixed input of build-liuqin-image.py.
 if [ "$storage_mode" = persistent ]; then
-	fsck_root=${ROOT_FSCK_ROOT:-${UBUNTU_DESKTOP_ROOT:-}}
-	[ -n "$fsck_root" ] || { echo 'set ROOT_FSCK_ROOT to the verified Ubuntu ARM64 root' >&2; exit 1; }
+	fsck_root=${ROOT_FSCK_ROOT:-${KALI_ROOT_ROOTFS:-${UBUNTU_DESKTOP_ROOT:-}}}
+	[ -n "$fsck_root" ] || { echo 'set ROOT_FSCK_ROOT or KALI_ROOT_ROOTFS to the verified ARM64 root' >&2; exit 1; }
 	set --
 	[ "$charger_mode" != 1 ] || set -- --library libdrm.so.2
 	python3 "$project_root/tools/lib/build-root-fsck.py" --root "$fsck_root" --out "$staging/fsck-runtime" "$@"

@@ -96,7 +96,7 @@ def main():
     lock = json.loads((project / 'kernel/source.json').read_text())
     subprocess.run(['sha256sum', '-c', '--quiet', 'SHA256SUMS'], cwd=kernel, check=True)
     info = json.loads((kernel / 'build-info.json').read_text())
-# A development override is admitted only when it is asked for explicitly, and
+    # A development override is admitted only when it is asked for explicitly, and
     # the same intent is then baked into the initramfs for the device-side checks.
     if args.allow_kernel_override:
         lock['commit'] = info['commit']
@@ -127,7 +127,7 @@ def main():
     # Privileged assembly reads exactly these user-owned repositories.
     env.update(GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='safe.directory',
                GIT_CONFIG_VALUE_0=str(project), GIT_CONFIG_KEY_1='safe.directory',
-GIT_CONFIG_VALUE_1=str(kernel_source))
+               GIT_CONFIG_VALUE_1=str(kernel_source))
     env.update(supplied, LIUQIN_ALLOW_KERNEL_OVERRIDE='1' if args.allow_kernel_override else '0',
                KERNEL_SOURCE=str(kernel_source),
                KERNEL_DIR=str(kernel_source), KERNEL_COMMIT=lock['commit'],
@@ -189,8 +189,8 @@ GIT_CONFIG_VALUE_1=str(kernel_source))
             shutil.copytree(out / 'bundle', destination,
                             ignore=shutil.ignore_patterns('rootfs.tar.gz'))
             metadata = json.loads((destination / 'bundle.json').read_text())
-            for name in ('INSTALL-TESTING.md', 'INSTALL-TESTING.zh-CN.md',
-                         'FINGERPRINT.md', 'FINGERPRINT.zh-CN.md'):
+            for name in ('INSTALL-TESTING.en.md', 'INSTALL-TESTING.md',
+                         'FINGERPRINT.en.md', 'FINGERPRINT.md'):
                 shutil.copyfile(project / 'docs' / name, destination / name)
                 metadata['files'][name] = hashlib.sha256((destination / name).read_bytes()).hexdigest()
             if args.device_tested:
@@ -236,12 +236,12 @@ GIT_CONFIG_VALUE_1=str(kernel_source))
                      'install.py': project / 'tools/install-liuqin.py',
                      'liuqin_layout.py': project / 'tools/lib/liuqin_layout.py',
                      'liuqin-rom-images.json': project / 'tools/lib/liuqin-rom-images.json',
+                     'INSTALL-TESTING.en.md': project / 'docs/INSTALL-TESTING.en.md',
                      'INSTALL-TESTING.md': project / 'docs/INSTALL-TESTING.md',
-                     'INSTALL-TESTING.zh-CN.md': project / 'docs/INSTALL-TESTING.zh-CN.md',
                      'NOTICE': project / 'NOTICE', 'LICENSE': project / 'LICENSE',
                      ksu_modules[0].name: ksu_modules[0], 'dualboot-tools.zip': dualboot_tools,
+                     'FINGERPRINT.en.md': project / 'docs/FINGERPRINT.en.md',
                      'FINGERPRINT.md': project / 'docs/FINGERPRINT.md',
-                     'FINGERPRINT.zh-CN.md': project / 'docs/FINGERPRINT.zh-CN.md',
                      'fingerprint-build-inputs.tar.gz': Path(supplied['FINGERPRINT_BUNDLE'])}
             if imported:
                 proof = out / 'kernel-build-proof.zip'
@@ -267,6 +267,7 @@ GIT_CONFIG_VALUE_1=str(kernel_source))
                 with source.open('rb') as stream:
                     hashes[name] = hashlib.file_digest(stream, 'sha256').hexdigest()
             metadata = {'device': 'liuqin', 'status': 'OFFLINE_ASSEMBLED',
+                        'version': (project / 'VERSION').read_text().strip(),
                         'kernel_commit': lock['commit'],
                         'project_commit': subprocess.check_output(['git', '-C', str(project), 'rev-parse', 'HEAD'], env=env, text=True).strip(),
                         'project_dirty': bool(subprocess.check_output(['git', '-C', str(project), 'status', '--porcelain'], env=env)),

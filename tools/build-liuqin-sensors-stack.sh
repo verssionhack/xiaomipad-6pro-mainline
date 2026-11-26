@@ -44,6 +44,10 @@ die() { printf 'build-liuqin-sensors-stack: %s\n' "$*" >&2; exit 1; }
 say() { printf 'build-liuqin-sensors-stack: %s\n' "$*"; }
 
 [ "$(id -u)" = 0 ] || die 'run as root (an overlay mount and arm64 chroot are required)'
+# The arm64 chroot runs under qemu-user. The default pointer-authentication
+# emulation makes it several times slower; the implementation-defined
+# algorithm keeps the CPU features the guest sees and only speeds it up.
+export QEMU_CPU=max,pauth-impdef=on
 [ -x "$rootfs/usr/lib/systemd/systemd" ] || die "not a valid rootfs: $rootfs"
 [ -r "$source_manifest" ] || die "missing source manifest: $source_manifest"
 [ -r "$ssc_accel_test_runner" ] || die "missing SSC accelerometer test runner: $ssc_accel_test_runner"
@@ -148,6 +152,15 @@ git -C "$work/source/hexagonrpc" apply --check "$hexagonrpc_sns_patch" ||
 	die 'hexagonrpc sns_registry patch no longer applies after the registry-version patch'
 git -C "$work/source/hexagonrpc" apply "$hexagonrpc_sns_patch"
 git -C "$work/source/hexagonrpc" diff --check || die 'patched hexagonrpc tree has whitespace errors'
+# Reuse the reviewed common-library fixes against the exact source pins.
+(cd "$project_root/device/sensors" && sha256sum -c preventive-patches.sha256) ||
+ die 'preventive sensor patch identity mismatch'
+while read -r digest relative; do
+ component=${relative%%/*}
+ patch=$project_root/device/sensors/$relative
+ git -C "$work/source/$component" apply --check "$patch" || die "sensor patch does not apply: $relative"
+ git -C "$work/source/$component" apply "$patch"
+done <"$project_root/device/sensors/preventive-patches.sha256"
 git -C "$work/source/iio-sensor-proxy" apply --check "$iio_claim_patch" ||
 	die 'iio-sensor-proxy preclaimed coldplug patch no longer applies to the pinned source'
 git -C "$work/source/iio-sensor-proxy" apply "$iio_claim_patch"
@@ -155,6 +168,21 @@ for patch in "$iio_polling_patch" "$iio_release_patch" "$iio_availability_patch"
 	git -C "$work/source/iio-sensor-proxy" apply --check "$patch" || die "sensor patch does not apply: $patch"
 	git -C "$work/source/iio-sensor-proxy" apply "$patch"
 done
+# Import the reviewed shared light-polling and shutdown lifecycle fixes.
+python3 - "$project_root/device/sensors" "$work/source/iio-sensor-proxy" <<'PYEXTRA'
+import hashlib, json, pathlib, subprocess, sys
+base, source = map(pathlib.Path, sys.argv[1:])
+for entry in json.loads((base / 'extra-patches.json').read_text()):
+    patch = base / entry['path']
+    assert hashlib.sha256(patch.read_bytes()).hexdigest() == entry['sha256']
+    subprocess.run(['git', '-C', str(source), 'apply', '--check', str(patch)], check=True)
+    subprocess.run(['git', '-C', str(source), 'apply', str(patch)], check=True)
+PYEXTRA
+cp "$project_root/device/sensors/patches/0009-iio-sensor-proxy-quiesce-callbacks-before-close.patch" \
+    "$work/source/liuqin-shutdown.patch"
+cp -a "$work/source/iio-sensor-proxy" "$work/source/iio-negative-source"
+git -C "$work/source/iio-negative-source" apply --reverse \
+    --include=src/iio-sensor-proxy.c "$work/source/liuqin-shutdown.patch"
 git -C "$work/source/iio-sensor-proxy" diff --check ||
 	die 'patched iio-sensor-proxy tree has whitespace errors'
 
@@ -269,15 +297,6 @@ build_one() {
 	meson compile -C "/build/work/$name" -j "$jobs"
 }
 
-tests_passed() {
-	name=$1
-	expected=$2
-	log=/build/work/$name/meson-logs/testlog.txt
-	[ -f "$log" ] || return 1
-	[ "$(grep -c '^result: *exit status 0$' "$log" || true)" = "$expected" ] || return 1
-	[ "$(grep -c '^result: *exit status [^0]' "$log" || true)" = 0 ] || return 1
-}
-
 testlog_passed() {
 	log=$1
 	expected=$2
@@ -287,32 +306,49 @@ testlog_passed() {
 }
 
 build_one hexagonrpc -Dhexagonrpcd_verbose=false
-if tests_passed hexagonrpc 5; then
-	printf '%s\n' 'hexagonrpc: retaining current 5/5 PASS testlog'
-else
-	meson test -C /build/work/hexagonrpc --print-errorlogs --timeout-multiplier=4
-fi
+meson test -C /build/work/hexagonrpc --print-errorlogs --timeout-multiplier=4
 DESTDIR=/build/dest meson install -C /build/work/hexagonrpc
 
 build_one libssc
-if tests_passed libssc 7; then
-	printf '%s\n' 'libssc: retaining current 7/7 PASS testlog'
-else
-	meson test -C /build/work/libssc --print-errorlogs --timeout-multiplier=4
-fi
+meson test -C /build/work/libssc --print-errorlogs --timeout-multiplier=4
+# Exercise the upstream mock runner itself: a failed child must not turn green.
+child_status=0
+/build/work/libssc/mocking/ssc_server/ssc-server "sh -c 'exit 7' # no-service" || child_status=$?
+[ "$child_status" = 7 ] || { echo "ssc-server lost child exit status: $child_status" >&2; exit 1; }
 DESTDIR=/build/dest meson install -C /build/work/libssc
 cp -a /build/dest/usr/. /usr/
 ldconfig
 
-build_one iio-sensor-proxy -Dssc-support=enabled -Dtests=true -Dgtk-tests=false -Dgtk_doc=false \
-	-Dudevrulesdir=/usr/lib/udev/rules.d -Dsystemdsystemunitdir=/usr/lib/systemd/system
+iio_options='-Dssc-support=enabled -Dtests=true -Dgtk-tests=false -Dgtk_doc=false -Dudevrulesdir=/usr/lib/udev/rules.d -Dsystemdsystemunitdir=/usr/lib/systemd/system'
+# One option set for the production build and its negative control. In
+# particular, explicit install paths avoid an unnecessary udev.pc dependency.
+build_one iio-sensor-proxy $iio_options
+# The same real D-Bus shutdown regression must fail without the runtime fix.
+rm -rf /build/work/iio-negative-source /build/work/iio-negative
+cp -a /build/source/iio-negative-source /build/work/iio-negative-source
+meson setup /build/work/iio-negative /build/work/iio-negative-source \
+    --prefix=/usr --libdir=lib/aarch64-linux-gnu --buildtype=release \
+    $iio_options
+meson compile -C /build/work/iio-negative -j "$jobs" test-shutdown
+negative_rc=0
+timeout 60 /build/work/iio-negative/src/test-shutdown \
+    >/build/work/iio-sensor-proxy/meson-logs/shutdown-negative.log 2>&1 || negative_rc=$?
+[ "$negative_rc" != 0 ] && [ "$negative_rc" != 124 ] || {
+    echo 'shutdown negative control did not fail as expected' >&2; exit 1;
+}
+grep -q 'client_vanished_cb' /build/work/iio-sensor-proxy/meson-logs/shutdown-negative.log || {
+    cat /build/work/iio-sensor-proxy/meson-logs/shutdown-negative.log >&2; exit 1;
+}
+meson test -C /build/work/iio-sensor-proxy test-shutdown --print-errorlogs
+cp /build/work/iio-sensor-proxy/meson-logs/testlog.txt \
+    /build/work/iio-sensor-proxy/meson-logs/shutdown-positive.log
 # All four SSC cases register QRTR service 400.  Run the other 22 tests in
 # parallel, then the SSC cases serially: full coverage without the false race
 # where one mock removes another's service.  (22 = 19 integration +
 # test-mount-matrix + test-orientation + the polkit_policy xmllint check, the
 # latter present because the Kali base ships libxml2-utils.)
 test_list=$(meson test -C /build/work/iio-sensor-proxy --list)
-non_ssc_tests=$(printf '%s\n' "$test_list" | grep -v 'Tests.test_ssc_')
+non_ssc_tests=$(printf '%s\n' "$test_list" | grep -v -e 'Tests.test_ssc_' -e 'test-shutdown')
 ssc_tests=$(printf '%s\n' "$test_list" | grep 'Tests.test_ssc_')
 [ "$(printf '%s\n' "$non_ssc_tests" | grep -c .)" = 22 ] || {
 	printf '%s\n' 'unexpected non-SSC iio test count' >&2
@@ -401,6 +437,12 @@ grep -Eq '^test_liuqin_ssc_claim_during_coldplug .* ok$' "$ssc_log" || {
 	printf '%s\n' 'SSC Claim-before-coldplug regression did not pass' >&2
 	exit 1
 }
+# The upstream light test uses the same SSC mock, now with asynchronous
+# discovery assertions and serialized polling; do not retain a known failure.
+meson test -C /build/work/iio-sensor-proxy Tests.test_ssc_light \
+    --num-processes 1 --print-errorlogs --timeout-multiplier=4
+cp /build/work/iio-sensor-proxy/meson-logs/testlog.txt \
+    /build/work/iio-sensor-proxy/meson-logs/light-positive.log
 cleanup_ssc_server
 trap - EXIT HUP INT TERM
 DESTDIR=/build/dest meson install -C /build/work/iio-sensor-proxy
@@ -453,6 +495,9 @@ for qrtr_lib in "$merged"/usr/lib/aarch64-linux-gnu/libqrtr.so.1*; do
 	cp -a "$qrtr_lib" "$dest/usr/lib/aarch64-linux-gnu/"
 done
 
+for evidence in shutdown-negative shutdown-positive light-positive; do
+    cp "$merged/build/work/iio-sensor-proxy/meson-logs/$evidence.log" "$out_dir/artifacts/$evidence.log"
+done
 say 'assembling static policy and exact-ROM registry'
 # hexagonrpc derives its unit directory from libdir and consequently installs
 # three upstream templates below the multiarch library directory.  They are
@@ -491,6 +536,7 @@ cp "$registry_manifest" "$dest/$device_prefix/sensors/config.SHA256SUMS"
 ln -sfn /var/lib/liuqin-sensors/registry "$dest/$device_prefix/sensors/registry"
 install -d "$dest/usr/share/doc/liuqin"
 cp "$source_manifest" "$dest/usr/share/doc/liuqin/sensor-stack-sources.manifest"
+cp "$project_root/device/sensors/preventive-patches.json" "$project_root/device/sensors/preventive-patches.sha256" "$dest/usr/share/doc/liuqin/"
 {
 	printf '%s  %s\n' "$expected_hexagonrpc_patch_sha256" "${hexagonrpc_patch##*/}"
 	printf '%s  %s\n' "$expected_hexagonrpc_sns_patch_sha256" "${hexagonrpc_sns_patch##*/}"

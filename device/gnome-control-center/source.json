@@ -6,6 +6,14 @@
     "gnome-control-center_50.3.orig.tar.xz": "06eebb0fd3056c4d8d78bbd3754c96108f381d70b760da423c5024946944287c",
     "gnome-control-center_50.3-1.debian.tar.xz": "4f7cc388a0b8445884662807fbfff00a4b3cecd4d936927c7679c61382e3757d"
   },
-  "patch": "device/gnome-control-center/patches/0001-expose-liuqin-power-button-policy.patch",
-  "patch_sha256": "33f941331158904e5842f704166301d1fe25c47330bf669af466f2d8bfc99077"
+  "patches": [
+    {
+      "path": "device/gnome-control-center/patches/0001-expose-liuqin-power-button-policy.patch",
+      "sha256": "325f91d33b98e3c8bd90b60b78db98bdf5d81fc42c56a3837b718f9b641c12b7"
+    },
+    {
+      "path": "device/gnome-control-center/patches/0002-show-author-on-about-page.patch",
+      "sha256": "5fa3f3e25f370654e49f30d060d8eba5fcae4609a6b86d7b64c74021a086203b"
+    }
+  ]
 }

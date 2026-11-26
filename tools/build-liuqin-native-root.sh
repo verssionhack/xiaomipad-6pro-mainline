@@ -42,6 +42,10 @@ die() { printf 'build-liuqin-native-root: %s\n' "$*" >&2; exit 1; }
 say() { printf 'build-liuqin-native-root: %s\n' "$*"; }
 
 [ "$(id -u)" = 0 ] || die 'run as root (tree copy, chroot and ownership preservation need it)'
+# The arm64 chroot runs under qemu-user. The default pointer-authentication
+# emulation makes it several times slower; the implementation-defined
+# algorithm keeps the CPU features the guest sees and only speeds it up.
+export QEMU_CPU=max,pauth-impdef=on
 [ -x "$desktop_root/usr/lib/systemd/systemd" ] || die "not a valid rootfs: $desktop_root"
 [ -f "$desktop_manifest" ] || die "desktop tree manifest is unavailable: $desktop_manifest"
 [ "$(sha256sum "$desktop_manifest" | cut -d' ' -f1)" = "$desktop_manifest_sha256" ] ||
@@ -90,6 +94,7 @@ stage_debs() {
 	say 'installing the liuqin deb set in a qemu-aarch64 chroot'
 	mkdir -p "$root/tmp/liuqin-debs"
 	cp "$debs_dir"/*.deb "$root/tmp/liuqin-debs/"
+	cp "$project_root/tools/lib/root-package-policy.py" "$root/root/liuqin-root-package-policy.py"
 	cp -L /etc/resolv.conf "$root/etc/resolv.conf.test"
 	cat >"$root/root/native-assemble.sh" <<'EOF'
 #!/bin/sh
@@ -114,15 +119,19 @@ curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
 echo 'deb [signed-by=/usr/share/keyrings/google-linux.gpg] http://dl.google.com/linux/chrome/deb stable main' \
 	>/etc/apt/sources.list.d/google-chrome.list
 apt-get -c /tmp/liuqin-apt.conf update >/dev/null
+python3 /root/liuqin-root-package-policy.py purge
 # The camera application and its codec plugins are image content, not
 # dependencies of liuqin-device-support: removing Snapshot or a codec must
 # never take the device units with it.  ugly/libav carry the H.264 encoder
 # and decoder that Snapshot recording and in-app playback use; libcamera-tools
-# (cam) and v4l-utils (media-ctl, v4l2-ctl) are the checks docs/CAMERA.md
+# (cam) and v4l-utils (media-ctl, v4l2-ctl) are the checks docs/CAMERA.en.md
 # tells users to run.
 apt-get -c /tmp/liuqin-apt.conf install -y --no-install-recommends libqrtr1 libprotobuf-c1 \
 	gnome-snapshot libcamera-ipa gstreamer1.0-libcamera gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
-	libcamera-tools v4l-utils >/dev/null
+	libcamera-tools v4l-utils openssh-server fake-hwclock python3-pyudev >/dev/null
+# The distro unit loads/saves the lower bound, including clean shutdowns.
+systemctl enable fake-hwclock-load.service fake-hwclock-save.service fake-hwclock-save.timer || true
+fake-hwclock save || true
 
 # Fast-dev mode: skip apt-get installs of the Kali toolset, GNOME stack, and
 # locales.  These are only needed for the release image; the initramfs, kernel
@@ -212,6 +221,7 @@ dpkg -i /tmp/liuqin-debs/liuqin-firmware_*_all.deb \
 	$(find /tmp/liuqin-debs -maxdepth 1 -name 'liuqin-fingerprint_*_arm64.deb' -print) \
 	/tmp/liuqin-debs/liuqin-device_*_arm64.deb
 dpkg --audit
+python3 /root/liuqin-root-package-policy.py verify
 for pkg in liuqin-firmware liuqin-device-support liuqin-sensors liuqin-kernel liuqin-device; do
 	dpkg-query -W -f='${Status}\n' "$pkg" | grep -qx 'install ok installed'
 done
@@ -232,7 +242,7 @@ EOF
 	chroot "$root" /bin/sh /root/native-assemble.sh
 	umount "$root/proc" "$root/var/cache/apt/archives" "$root/var/lib/apt/lists"
 	trap - EXIT
-	rm -f "$root/root/native-assemble.sh" "$root/etc/resolv.conf.test" \
+	rm -f "$root/root/liuqin-root-package-policy.py" "$root/root/native-assemble.sh" "$root/etc/resolv.conf.test" \
 		"$root/tmp/liuqin-apt.conf" "$root/usr/sbin/policy-rc.d"
 	rm -rf "$root/tmp/liuqin-debs"
 	# Restore the distro resolver symlink (removed inside the chroot for apt).
@@ -288,7 +298,7 @@ END {
 		[ "$(readlink "$root/etc/systemd/system/$1/$2")" = "../$2" ] || die "unit link failed: $1/$2"
 	}
 	link_unit basic.target.requires liuqin-gnome-storage-guard.service
-	link_unit multi-user.target.wants liuqin-gnome-usb-rescue.service
+	link_unit multi-user.target.wants liuqin-mipps-battery-auth.service
 	link_unit multi-user.target.wants liuqin-slpi.service
 	link_unit multi-user.target.wants liuqin-power-keyd.service
 	link_unit graphical.target.wants liuqin-backlight-default.service
@@ -299,11 +309,7 @@ END {
 		"$root/etc/systemd/system/multi-user.target.wants/bluetooth.service"
 	[ -L "$root/etc/systemd/system/multi-user.target.wants/bluetooth.service" ] ||
 		die 'bluetooth enablement link failed'
-	# liuqin-hide-gunyah-node.service ships in the deb but stays unwired:
-	# the detect-virt containment is deferred to a later iteration (S2-16,
-	# user decision 2026-09-12).  Wire it with
-	#   link_unit sysinit.target.wants liuqin-hide-gunyah-node.service
-	# when that iteration lands.
+	link_unit sysinit.target.wants liuqin-physical-platform.service
 	# The distro default.target already resolves to graphical.target through
 	# /usr/lib; state it in /etc so a distro default change can never silently
 	# drop the installed system to multi-user.
@@ -530,10 +536,11 @@ LIUQIN_MYSWAP_UNIT
 			"$root/etc/systemd/system/graphical.target.wants/power-profiles-daemon.service"
 	fi
 
-	# --- Wi-Fi radio policy (reference parity) --------------------------------
+	# --- Wi-Fi radio policy (reference parity + BT/Wi-Fi coex fix) ------------
 	# Fixed MAC for scanning (randomized scan MACs break some APs/enterprises)
-	# and no Wi-Fi power save (powersave mode is a classic cause of flaky
-	# associations and sleep-on-idle drops on tablets).
+	# and Wi-Fi power save DISABLED (wifi.powersave = 2; previously misconfigured
+	# as 3=ENABLED, which desynchronizes WCN6855 BT/Wi-Fi coexistence and drops
+	# A2DP audio streams when Wi-Fi is connected).
 	nm_conf=$root/etc/NetworkManager/NetworkManager.conf
 	[ -f "$nm_conf" ] || die 'NetworkManager.conf is missing'
 	if ! grep -q 'wifi.scan-rand-mac-address=no' "$nm_conf"; then
@@ -549,8 +556,9 @@ LIUQIN_MYSWAP_UNIT
 	chown 0:0 "$nm_conf"
 	chmod 0644 "$nm_conf"
 	install -d -m 0755 -o 0 -g 0 "$root/etc/NetworkManager/conf.d"
-	wifi_ps=$root/etc/NetworkManager/conf.d/default-wifi-powersave-on.conf
-	printf '[connection]\nwifi.powersave = 3\n' >"$wifi_ps"
+	rm -f "$root/etc/NetworkManager/conf.d/default-wifi-powersave-on.conf"
+	wifi_ps=$root/etc/NetworkManager/conf.d/default-wifi-powersave-off.conf
+	printf '[connection]\nwifi.powersave = 2\n' >"$wifi_ps"
 	chown 0:0 "$wifi_ps"
 	chmod 0644 "$wifi_ps"
 
@@ -565,64 +573,61 @@ LIUQIN_MYSWAP_UNIT
 	chown 0:0 "$greeter"
 	chmod 0644 "$greeter"
 
-#	# --- stage-1 topology pre-flight (mirror of the native profile in init) ----
-#	say 'running the stage-1 topology pre-flight against the tree'
-#	preflight_fail() { die "stage-1 pre-flight: $1"; }
-#	for exe in \
-#		/usr/lib/systemd/systemd /usr/sbin/gdm3 /usr/bin/gnome-shell \
-#		/usr/bin/hexagonrpcd \
-#		/usr/local/sbin/liuqin-slpi \
-#		/usr/local/bin/busybox /usr/local/bin/liuqin-shell \
-#		/usr/libexec/iio-sensor-proxy \
-#		/usr/local/sbin/liuqin-gnome-storage-guard \
-#		/usr/local/sbin/liuqin-gnome-usb-rescue \
-#		/usr/local/libexec/liuqin-power-keyd \
-#		/usr/local/libexec/liuqin-power-key-action \
-#		/usr/local/sbin/liuqin-bt-public-addr \
-#		/usr/local/sbin/liuqin-wlan-mac \
-#		/usr/libexec/liuqin-ssc-sample-gate; do
-#		[ "$(stat -c '%a' "$root$exe" 2>/dev/null || true)" = 755 ] ||
-#			preflight_fail "not executable: $exe"
-#	done
-#	for regular in \
-#		/etc/liuqin-native-root \
-#		/etc/dconf/db/local.d/locks/00-liuqin-power \
-#		/etc/systemd/system/liuqin-gnome-storage-guard.service \
-#		/etc/systemd/system/liuqin-gnome-usb-rescue.service \
-#		/etc/systemd/system/liuqin-power-keyd.service \
-#		/etc/systemd/system/bluetooth.service.d/20-liuqin-public-address.conf \
-#		/etc/systemd/system/liuqin-bt-preconfigure.service \
-#		/etc/systemd/system/liuqin-hexagonrpcd-sdsp.service \
-#		/etc/systemd/system/liuqin-slpi.service \
-#		/etc/systemd/system/liuqin-ssc-sample-gate.service \
-#		/etc/systemd/system/liuqin-sensor-stack.target \
-#		/etc/systemd/system/liuqin-wlan-mac.service \
-#		/etc/systemd/system/NetworkManager.service.d/20-liuqin-wlan-mac.conf \
-#		/etc/udev/rules.d/80-liuqin-fastrpc.rules \
-#		/usr/lib/firmware/novatek/liuqin/novatek_nt36532_m81_fw_csot.bin \
-#		/usr/lib/firmware/novatek/liuqin/novatek_nt36532_m81_fw_tm.bin \
-#		/usr/lib/firmware/qcom/sm8450/Xiaomi-Pad-6-Pro-tplg.bin \
-#		/usr/lib/firmware/updates/qcom/a730_sqe.fw \
-#		/usr/lib/firmware/updates/qcom/gmu_gen70000.bin \
-#		/usr/share/qcom/sm8450/Xiaomi/liuqin/sensors/sns_reg_version; do
-#		[ "$(stat -c '%a' "$root$regular" 2>/dev/null || true)" = 644 ] ||
-#			preflight_fail "regular file mode is not 644: $regular"
-#	done
-#	[ -L "$root/usr/sbin/init" ] && [ "$(readlink "$root/usr/sbin/init")" = ../lib/systemd/systemd ] ||
-#		preflight_fail '/usr/sbin/init is not the systemd symlink'
-#	[ -L "$root/etc/systemd/system/default.target" ] &&
-#		[ "$(readlink "$root/etc/systemd/system/default.target")" = /usr/lib/systemd/system/graphical.target ] ||
-#		preflight_fail 'default.target is not graphical.target'
-#	[ -L "$root/etc/systemd/system/display-manager.service" ] &&
-#		[ "$(readlink "$root/etc/systemd/system/display-manager.service")" = /lib/systemd/system/gdm3.service ] ||
-#		preflight_fail 'display-manager.service is not gdm3'
-#	grep -qx 'Requires=liuqin-bt-preconfigure.service' \
-#		"$root/etc/systemd/system/bluetooth.service.d/20-liuqin-public-address.conf" ||
-#		preflight_fail 'Bluetooth preconfiguration is not required by BlueZ'
-#	grep -qx 'Before=bluetooth.service' "$root/etc/systemd/system/liuqin-bt-preconfigure.service" ||
-#		preflight_fail 'bt-preconfigure lacks Before=bluetooth.service'
-#	chroot "$root" /usr/lib/systemd/systemd --version >/dev/null 2>&1 ||
-#		preflight_fail 'systemd will not execute under chroot'
+	# --- stage-1 topology pre-flight (mirror of the native profile in init) ----
+	say 'running the stage-1 topology pre-flight against the tree'
+	preflight_fail() { die "stage-1 pre-flight: $1"; }
+	for exe in \
+		/usr/lib/systemd/systemd /usr/sbin/gdm3 /usr/bin/gnome-shell \
+		/usr/bin/hexagonrpcd \
+		/usr/local/sbin/liuqin-slpi \
+		/usr/local/bin/busybox /usr/sbin/liuqin-devmode \
+		/usr/libexec/iio-sensor-proxy \
+		/usr/local/sbin/liuqin-gnome-storage-guard \
+		/usr/libexec/liuqin/devmode-gadget \
+		/usr/local/libexec/liuqin-power-keyd \
+		/usr/local/libexec/liuqin-power-key-action \
+		/usr/local/sbin/liuqin-bt-public-addr \
+		/usr/local/sbin/liuqin-wlan-mac \
+		/usr/libexec/liuqin-ssc-sample-gate; do
+		[ "$(stat -c '%a' "$root$exe" 2>/dev/null || true)" = 755 ] ||
+			preflight_fail "not executable: $exe"
+	done
+	for regular in \
+		/etc/liuqin-native-root \
+		/etc/dconf/db/local.d/locks/00-liuqin-power \
+		/etc/systemd/system/liuqin-gnome-storage-guard.service \
+		/usr/lib/systemd/system/liuqin-devmode.service \
+		/etc/systemd/system/liuqin-power-keyd.service \
+		/etc/systemd/system/bluetooth.service.d/20-liuqin-public-address.conf \
+		/etc/systemd/system/liuqin-bt-preconfigure.service \
+		/etc/systemd/system/liuqin-hexagonrpcd-sdsp.service \
+		/etc/systemd/system/liuqin-slpi.service \
+		/etc/systemd/system/liuqin-ssc-sample-gate.service \
+		/etc/systemd/system/liuqin-sensor-stack.target \
+		/etc/systemd/system/liuqin-wlan-mac.service \
+		/etc/systemd/system/NetworkManager.service.d/20-liuqin-wlan-mac.conf \
+		/etc/udev/rules.d/80-liuqin-fastrpc.rules \
+		/usr/lib/firmware/novatek/liuqin/novatek_nt36532_m81_fw_csot.bin \
+		/usr/lib/firmware/novatek/liuqin/novatek_nt36532_m81_fw_tm.bin \
+		/usr/lib/firmware/qcom/sm8450/Xiaomi-Pad-6-Pro-tplg.bin \
+		/usr/lib/firmware/updates/qcom/a730_sqe.fw \
+		/usr/lib/firmware/updates/qcom/gmu_gen70000.bin \
+		/usr/share/qcom/sm8450/Xiaomi/liuqin/sensors/sns_reg_version; do
+		[ "$(stat -c '%a' "$root$regular" 2>/dev/null || true)" = 644 ] ||
+			preflight_fail "regular file mode is not 644: $regular"
+	done
+	[ -L "$root/usr/sbin/init" ] && [ "$(readlink "$root/usr/sbin/init")" = ../lib/systemd/systemd ] ||
+		preflight_fail '/usr/sbin/init is not the systemd symlink'
+	[ -L "$root/etc/systemd/system/default.target" ] &&
+		[ "$(readlink "$root/etc/systemd/system/default.target")" = /usr/lib/systemd/system/graphical.target ] ||
+		preflight_fail 'default.target is not graphical.target'
+	grep -qx 'Requires=liuqin-bt-preconfigure.service' \
+		"$root/etc/systemd/system/bluetooth.service.d/20-liuqin-public-address.conf" ||
+		preflight_fail 'Bluetooth preconfiguration is not required by BlueZ'
+	grep -qx 'Before=bluetooth.service' "$root/etc/systemd/system/liuqin-bt-preconfigure.service" ||
+		preflight_fail 'bt-preconfigure lacks Before=bluetooth.service'
+	chroot "$root" /usr/lib/systemd/systemd --version >/dev/null 2>&1 ||
+		preflight_fail 'systemd will not execute under chroot'
 	say 'assemble PASS'
 }
 

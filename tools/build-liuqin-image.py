@@ -55,8 +55,8 @@ INPUTS = {
     'WLAN_HSP2_TUPLE', 'STOCK_OVERLAY_DIR', 'STOCK_BASE_DIR',
     'SENSOR_STACK_TAR', 'SENSOR_STACK_SHA256', 'POWER_SETTINGS_BINARY',
     'POWER_SETTINGS_MANIFEST', 'BUSYBOX', 'MKBOOTIMG_DIR',
-    'FINGERPRINT_BUNDLE',
 }
+OPTIONAL_INPUTS = {'FINGERPRINT_BUNDLE'}
 
 
 def main():
@@ -81,8 +81,9 @@ def main():
     if args.device_tested and args.stage != 'release-assets':
         parser.error('--device-tested is only valid with --stage release-assets')
     supplied = json.loads(args.inputs.read_text())
-    if set(supplied) != INPUTS or not all(isinstance(v, str) and v for v in supplied.values()):
-        parser.error('Input keys must match: ' + ', '.join(sorted(INPUTS)))
+    if not (INPUTS <= set(supplied) <= (INPUTS | OPTIONAL_INPUTS)) or not all(
+            isinstance(v, str) and v for v in supplied.values()):
+        parser.error('Input keys must include: ' + ', '.join(sorted(INPUTS)))
     for key, value in supplied.items():
         if not key.endswith('_SHA256'):
             supplied[key] = str((args.inputs.resolve().parent / value).resolve())
@@ -241,8 +242,9 @@ def main():
                      'NOTICE': project / 'NOTICE', 'LICENSE': project / 'LICENSE',
                      ksu_modules[0].name: ksu_modules[0], 'dualboot-tools.zip': dualboot_tools,
                      'FINGERPRINT.en.md': project / 'docs/FINGERPRINT.en.md',
-                     'FINGERPRINT.md': project / 'docs/FINGERPRINT.md',
-                     'fingerprint-build-inputs.tar.gz': Path(supplied['FINGERPRINT_BUNDLE'])}
+                     'FINGERPRINT.md': project / 'docs/FINGERPRINT.md'}
+            if supplied.get('FINGERPRINT_BUNDLE'):
+                files['fingerprint-build-inputs.tar.gz'] = Path(supplied['FINGERPRINT_BUNDLE'])
             if imported:
                 proof = out / 'kernel-build-proof.zip'
                 proof_files = [kernel / 'build-info.json', kernel / 'SHA256SUMS',

@@ -16,6 +16,7 @@
 #include <sys/mman.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define QSEE_IMPL_ID 5u
@@ -715,6 +716,7 @@ static int wait_finger_down(int fd, uint32_t session, int power_fd)
 /* HAL fpc_tee_wait_finger_lost: 10/2, IRQ, 10/11, 10/1. */
 static int wait_finger_lost(int fd, uint32_t session, int power_fd)
 {
+	struct timespec now, deadline;
 	int status = query(fd, session, SENSOR_CHECK_FINGER_LOST);
 
 	if (status < 0)
@@ -723,18 +725,25 @@ static int wait_finger_lost(int fd, uint32_t session, int power_fd)
 		return 0;
 	if (clear_pending_irq(power_fd, "before_up"))
 		return -1;
-	for (unsigned int attempt = 0; attempt < 150; attempt++) {
+	clock_gettime(CLOCK_MONOTONIC, &deadline);
+	deadline.tv_sec += 60;
+	for (;;) {
 		struct pollfd event = { .fd = power_fd, .events = POLLIN };
 		int pr;
 
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		if (now.tv_sec > deadline.tv_sec ||
+		    (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec)) {
+			fprintf(stderr, "finger_lost_wait_exhausted=60s\n");
+			return -1;
+		}
 		status = query(fd, session, SENSOR_WAIT_FINGER_LOST);
 		if (status < 0)
 			return -1;
 		if (status)
 			return status;
-		/* Poll in short 200 ms slices so a missed or raced lift IRQ
-		 * falls through to SENSOR_CHECK_FINGER_LOST instead of stalling
-		 * enrollment for 30 seconds. */
+		/* Poll in 200 ms slices so a missed/raced lift IRQ falls through
+		 * to SENSOR_CHECK_FINGER_LOST instead of stalling 30 seconds. */
 		do {
 			pr = poll(&event, 1, 200);
 		} while (pr < 0 && errno == EINTR && !operation_cancelled);
@@ -764,8 +773,6 @@ static int wait_finger_lost(int fd, uint32_t session, int power_fd)
 			return 0;
 		usleep(50000);
 	}
-	fprintf(stderr, "finger_lost_wait_exhausted=150\n");
-	return -1;
 }
 
 /* OEM HAL store_template_db_host: 4/6 size, 4/14 begin, 4/16 read,

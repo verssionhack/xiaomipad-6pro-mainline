@@ -11,8 +11,8 @@
 
   It targets the built-in panel: a dual-DSI Novatek NT36532 with no EDID, so
   Mutter reports connector "DSI-1" with vendor/product/serial "unknown", and a
-  single native mode 1800x2880 @ 120 Hz (pixel clock 785245 kHz, vrefresh
-  119.9999 which round-trips as 120.000).  scale 1.5 -> logical 1200x1920.
+  preferred native mode 1800x2880 @ 144 Hz (pixel clock 942295 kHz, vrefresh
+  144.000).  scale 1.5 -> logical 1200x1920.
 
   If the connector or mode ever changes (e.g. a panel swap), the saved config
   simply stops matching and GNOME falls back to its automatic scale.
@@ -39,7 +39,7 @@
         <mode>
           <width>1800</width>
           <height>2880</height>
-          <rate>120.000</rate>
+          <rate>144.000</rate>
         </mode>
       </monitor>
     </logicalmonitor>

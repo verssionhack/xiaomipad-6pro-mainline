@@ -108,7 +108,7 @@ printf '%s  %s\n' "$vpu_sha256" "$vpu_blob" | sha256sum -c --quiet - >/dev/null 
 for item in \
 	"amss.bin:cc3e477fa698a28bdb8c8115a071893f9b2f5230de190ad525e74fd69bbb6092" \
 	"m3.bin:6938b4bba268a02659ee5e16992971aa0e2fab103a4f60cbccf65e4bd8ac9836" \
-	"board-2.bin:15811f0b799fc26a881bce02e282834cd41b77c2812443ffd931012552a7c1f9" \
+	"board-2.bin:be34e34a3cfb1c7e42b74091cd20823a2ac32f34dcede336d6e58de56c9f33b4" \
 	"regdb.bin:06810e85c94c8f412c4e72cb38546cac90db7fdbadd45aae00f977f862d38a7b"; do
 	name=${item%%:*}
 	hash=${item#*:}

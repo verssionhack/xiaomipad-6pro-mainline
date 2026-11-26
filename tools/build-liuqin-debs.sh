@@ -38,7 +38,7 @@ esac
 maintainer='yzddmr6 <46088090+yzddmr6@users.noreply.github.com>'
 
 firmware_tree=${FIRMWARE_TREE:-"$project_root/device/firmware"}
-firmware_manifest_sha256=${FIRMWARE_MANIFEST_SHA256:-d21239b84bb39e27a183161e58c813537c30b2654e1753a6e3beb0119f6847eb}
+firmware_manifest_sha256=${FIRMWARE_MANIFEST_SHA256:-0f489730b6212981ac601aae0c28323bf6d125c1f9144bbc24575d60cc1f83bc}
 overlay=${GNOME_OVERLAY:-"$project_root/device/gnome-overlay"}
 kali_rootfs=${KALI_ROOT_ROOTFS:-"$project_root/tools/local/kali-rootfs-arm64/rootfs"}
 audio_probe_libasound=$kali_rootfs/usr/lib/aarch64-linux-gnu/libasound.so.2.0.0

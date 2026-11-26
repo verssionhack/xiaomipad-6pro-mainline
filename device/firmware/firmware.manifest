@@ -185,11 +185,11 @@ ecdd8a35bb5125bdc2e26ffb26709325db40e998e97b70dc15140d5efd7d63e5  /usr/lib/firmw
 92eec693a0a9ec460be6bb3ff9e22b259b2f906eddd2984dd90654b5ecfa0f18  /usr/lib/firmware/regulatory.db
 4242d15defb0608b917a2c3cd0dbea21c026a4acc905093e8947dd494c2e26b1  /usr/lib/firmware/regulatory.db.p7s
 cc3e477fa698a28bdb8c8115a071893f9b2f5230de190ad525e74fd69bbb6092  /usr/lib/firmware/updates/ath11k/WCN6855/hw2.0/amss.bin
-15811f0b799fc26a881bce02e282834cd41b77c2812443ffd931012552a7c1f9  /usr/lib/firmware/updates/ath11k/WCN6855/hw2.0/board-2.bin
+be34e34a3cfb1c7e42b74091cd20823a2ac32f34dcede336d6e58de56c9f33b4  /usr/lib/firmware/updates/ath11k/WCN6855/hw2.0/board-2.bin
 6938b4bba268a02659ee5e16992971aa0e2fab103a4f60cbccf65e4bd8ac9836  /usr/lib/firmware/updates/ath11k/WCN6855/hw2.0/m3.bin
 06810e85c94c8f412c4e72cb38546cac90db7fdbadd45aae00f977f862d38a7b  /usr/lib/firmware/updates/ath11k/WCN6855/hw2.0/regdb.bin
 cc3e477fa698a28bdb8c8115a071893f9b2f5230de190ad525e74fd69bbb6092  /usr/lib/firmware/updates/ath11k/WCN6855/hw2.1/amss.bin
-15811f0b799fc26a881bce02e282834cd41b77c2812443ffd931012552a7c1f9  /usr/lib/firmware/updates/ath11k/WCN6855/hw2.1/board-2.bin
+be34e34a3cfb1c7e42b74091cd20823a2ac32f34dcede336d6e58de56c9f33b4  /usr/lib/firmware/updates/ath11k/WCN6855/hw2.1/board-2.bin
 6938b4bba268a02659ee5e16992971aa0e2fab103a4f60cbccf65e4bd8ac9836  /usr/lib/firmware/updates/ath11k/WCN6855/hw2.1/m3.bin
 06810e85c94c8f412c4e72cb38546cac90db7fdbadd45aae00f977f862d38a7b  /usr/lib/firmware/updates/ath11k/WCN6855/hw2.1/regdb.bin
 e67d1829f57fc8326d806234b932dc3b78e28a9940df34c70752f17d5f38b7aa  /usr/lib/firmware/updates/qcom/a730_sqe.fw

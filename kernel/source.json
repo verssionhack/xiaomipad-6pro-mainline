@@ -3,7 +3,7 @@
   "branch": "liuqin-6.17-kali",
   "upstream_url": "https://github.com/sm8450-mainline/linux.git",
   "upstream_base": "a19585977c11fa662435b607cb9ff4ac7133092e",
-  "commit": "f96261a8df35f90717789ad7d003f27cc7e65861",
+  "commit": "cc67dec803ddce206cccf8f7f68099b93d9cae68",
   "config_sha256": "e8a29be1f9733f69c9a8eddb4a55c1a4d383b197fa7c5ae4c79403c3e763136b",
   "config_fragments": [
     "device/configs/liuqin-firstboot.config",

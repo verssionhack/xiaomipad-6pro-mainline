@@ -11,12 +11,14 @@ import subprocess
 import tempfile
 
 
-BOARD_KEY = (
+BOARD_KEYS = (
     "bus=pci,vendor=17cb,device=1103,subsystem-vendor=17cb,"
-    "subsystem-device=0108,qmi-chip-id=18,qmi-board-id=255"
+    "subsystem-device=0108,qmi-chip-id=2,qmi-board-id=255",
+    "bus=pci,vendor=17cb,device=1103,subsystem-vendor=17cb,"
+    "subsystem-device=0108,qmi-chip-id=18,qmi-board-id=255",
 )
 ENCODER_SHA = "4a2181d16d6ff35d60773b75aaa1bbe349afea7f03d4d2d97a596b81636a9e87"
-BOARD_SHA = "15811f0b799fc26a881bce02e282834cd41b77c2812443ffd931012552a7c1f9"
+BOARD_SHA = "be34e34a3cfb1c7e42b74091cd20823a2ac32f34dcede336d6e58de56c9f33b4"
 INPUTS = {
     "amss20.bin": "cc3e477fa698a28bdb8c8115a071893f9b2f5230de190ad525e74fd69bbb6092",
     "m3.bin": "6938b4bba268a02659ee5e16992971aa0e2fab103a4f60cbccf65e4bd8ac9836",
@@ -56,11 +58,12 @@ def main():
         data = json.loads(manifest.read_text())
         if not isinstance(data, list) or len(data) != 1:
             raise SystemExit("Unexpected board container structure")
-        matches = [entry for entry in data[0]["board"] if BOARD_KEY in entry["names"]]
-        if len(matches) != 1 or matches[0]["names"] != [BOARD_KEY]:
-            raise SystemExit("Expected one unshared liuqin board entry")
         shutil.copyfile(args.vendor / "bd_m81gf.elf", work / "liuqin.elf")
-        matches[0]["data"] = "liuqin.elf"
+        for board_key in BOARD_KEYS:
+            matches = [entry for entry in data[0]["board"] if board_key in entry["names"]]
+            if len(matches) != 1 or matches[0]["names"] != [board_key]:
+                raise SystemExit(f"Expected one unshared liuqin board entry for {board_key}")
+            matches[0]["data"] = "liuqin.elf"
         manifest.write_text(json.dumps(data, indent=4) + "\n")
         board = work / "liuqin-board.bin"
         subprocess.run(["python3", str(args.bdencoder), "-c", manifest.name,

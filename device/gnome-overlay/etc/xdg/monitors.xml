@@ -26,7 +26,7 @@
       <scale>1.5</scale>
       <primary>yes</primary>
       <transform>
-        <rotation>normal</rotation>
+        <rotation>right</rotation>
         <flipped>no</flipped>
       </transform>
       <monitor>

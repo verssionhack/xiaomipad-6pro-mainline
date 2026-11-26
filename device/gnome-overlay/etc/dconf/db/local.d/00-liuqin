@@ -59,3 +59,11 @@ allow=boolean false
 # Show swap usage in the hardware monitoring graph; swap is a first-class
 # resource on a device with limited RAM and needs to be visible at a glance.
 show-swap=true
+
+[org/gnome/desktop/input-sources]
+# Enable US keyboard + IBus libpinyin out of the box.
+sources=[('xkb', 'us'), ('ibus', 'libpinyin')]
+
+[org/gnome/Snapshot]
+# Software encoding is required for camera video recording on liuqin.
+enable-hardware-encoding=false

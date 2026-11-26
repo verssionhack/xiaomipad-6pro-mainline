@@ -127,8 +127,8 @@ python3 /root/liuqin-root-package-policy.py purge
 # (cam) and v4l-utils (media-ctl, v4l2-ctl) are the checks docs/CAMERA.en.md
 # tells users to run.
 apt-get -c /tmp/liuqin-apt.conf install -y --no-install-recommends libqrtr1 libprotobuf-c1 \
-	gnome-snapshot libcamera-ipa gstreamer1.0-libcamera gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
-	libcamera-tools v4l-utils openssh-server fake-hwclock python3-pyudev >/dev/null
+	gnome-snapshot libcamera-ipa libspa-0.2-libcamera gstreamer1.0-libcamera gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
+	libcamera-tools v4l-utils ibus-libpinyin ibus-pinyin openssh-server fake-hwclock python3-pyudev >/dev/null
 # The distro unit loads/saves the lower bound, including clean shutdowns.
 systemctl enable fake-hwclock-load.service fake-hwclock-save.service fake-hwclock-save.timer || true
 fake-hwclock save || true
@@ -208,6 +208,16 @@ PROMPT='%F{cyan}%n@%m%f %F{green}%~%f %F{red}%#%f '
 ZSHRC
 chown 0:0 /root/.zshrc
 chmod 0644 /root/.zshrc
+# Default user shell & skel dotfiles (zsh + autosuggestions/highlighting + toprc)
+sed -i 's|^DSHELL=.*|DSHELL=/usr/bin/zsh|' /etc/adduser.conf 2>/dev/null || true
+sed -i 's|^SHELL=.*|SHELL=/usr/bin/zsh|' /etc/default/useradd 2>/dev/null || true
+if [ -f /usr/share/liuqin/skel/zshrc ]; then
+	install -m 0644 /usr/share/liuqin/skel/zshrc /etc/skel/.zshrc
+fi
+if [ -f /usr/share/liuqin/skel/toprc ]; then
+	install -D -m 0644 /usr/share/liuqin/skel/toprc /etc/skel/.config/procps/toprc
+fi
+systemctl mask plymouth-quit-wait.service || true
 # Root SSH login: rewrite the distro default (per user request).
 if grep -qE '^[#]?[[:space:]]*PermitRootLogin' /etc/ssh/sshd_config; then
 	sed -ri 's/^[#]?[[:space:]]*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config

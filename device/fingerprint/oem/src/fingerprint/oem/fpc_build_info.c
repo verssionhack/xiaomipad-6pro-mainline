@@ -723,8 +723,6 @@ static int wait_finger_lost(int fd, uint32_t session, int power_fd)
 		return -1;
 	if (status)
 		return 0;
-	if (clear_pending_irq(power_fd, "before_up"))
-		return -1;
 	clock_gettime(CLOCK_MONOTONIC, &deadline);
 	deadline.tv_sec += 60;
 	for (;;) {
@@ -737,13 +735,17 @@ static int wait_finger_lost(int fd, uint32_t session, int power_fd)
 			fprintf(stderr, "finger_lost_wait_exhausted=60s\n");
 			return -1;
 		}
+		if (clear_pending_irq(power_fd, "before_up"))
+			return -1;
 		status = query(fd, session, SENSOR_WAIT_FINGER_LOST);
 		if (status < 0)
 			return -1;
 		if (status)
 			return status;
-		/* Poll in 200 ms slices so a missed/raced lift IRQ falls through
-		 * to SENSOR_CHECK_FINGER_LOST instead of stalling 30 seconds. */
+		/* Poll up to 200 ms for the lift IRQ, then always check
+		 * SENSOR_CHECK_FINGER_LOST even if SENSOR_CHECK_FINGER_STATE
+		 * returned 0 (otherwise a noisy/early IRQ loops without ever
+		 * observing finger-lost). */
 		do {
 			pr = poll(&event, 1, 200);
 		} while (pr < 0 && errno == EINTR && !operation_cancelled);
@@ -761,17 +763,13 @@ static int wait_finger_lost(int fd, uint32_t session, int power_fd)
 			status = query(fd, session, SENSOR_CHECK_FINGER_STATE);
 			if (status < 0)
 				return -1;
-			if (!status) {
-				usleep(50000);
-				continue;
-			}
 		}
 		status = query(fd, session, SENSOR_CHECK_FINGER_LOST);
 		if (status < 0)
 			return -1;
 		if (status)
 			return 0;
-		usleep(50000);
+		usleep(100000);
 	}
 }
 

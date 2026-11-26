@@ -219,7 +219,8 @@ fi
 if [ -f /usr/share/liuqin/skel/toprc ]; then
 	install -D -m 0644 /usr/share/liuqin/skel/toprc /etc/skel/.config/procps/toprc
 fi
-systemctl mask plymouth-quit-wait.service || true
+systemctl mask plymouth-quit-wait.service NetworkManager-wait-online.service || true
+systemctl disable ModemManager.service smartmontools.service networking.service haveged.service 2>/dev/null || true
 # Root SSH login: rewrite the distro default (per user request).
 if grep -qE '^[#]?[[:space:]]*PermitRootLogin' /etc/ssh/sshd_config; then
 	sed -ri 's/^[#]?[[:space:]]*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config

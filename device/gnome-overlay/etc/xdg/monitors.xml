@@ -10,9 +10,10 @@
   is not clobbered when the session auto-saves a user config.
 
   It targets the built-in panel: a dual-DSI Novatek NT36532 with no EDID, so
-  Mutter reports connector "DSI-1" with vendor/product/serial "unknown", and a
-  preferred native mode 1800x2880 @ 144 Hz (pixel clock 942295 kHz, vrefresh
-  144.000).  scale 1.5 -> logical 1200x1920.
+  Mutter reports connector "DSI-1" with vendor/product/serial "unknown". Default
+  to 1800x2880 @ 120.000 Hz (exact stock 1,007 MHz DSI bitclk with ~20% DPU
+  MDP clock headroom; 144 Hz remains selectable in Display Settings).  scale
+  1.5 -> logical 1200x1920.
 
   If the connector or mode ever changes (e.g. a panel swap), the saved config
   simply stops matching and GNOME falls back to its automatic scale.
@@ -39,7 +40,7 @@
         <mode>
           <width>1800</width>
           <height>2880</height>
-          <rate>144.000</rate>
+          <rate>120.000</rate>
         </mode>
       </monitor>
     </logicalmonitor>

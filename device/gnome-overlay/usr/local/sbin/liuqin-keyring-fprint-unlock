@@ -16,7 +16,9 @@ import os
 import pwd
 import re
 import signal
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import time
@@ -238,18 +240,89 @@ def verify_fingerprint(pw, timeout_s: int, max_attempts: int = 3) -> str:
     return "failed"
 
 
-def unlock_keyring(pw, secret: bytes) -> bool:
-    control_dir = f"/run/user/{pw.pw_uid}/keyring"
-    res = run_as_user(
-        pw,
-        ["gnome-keyring-daemon", "--unlock", f"--control-directory={control_dir}"],
-        input_bytes=secret,
-        timeout=5,
-    )
-    if res.returncode != 0:
-        return False
-    time.sleep(0.2)
-    return keyring_is_locked(pw) is False
+# GNOME Keyring daemon control socket protocol (daemon/control/gkd-control-codes.h)
+GKD_CONTROL_OP_UNLOCK = 1
+GKD_CONTROL_RESULT_OK = 0
+GKD_CONTROL_RESULT_DENIED = 1
+GKD_CONTROL_RESULT_FAILED = 2
+GKD_CONTROL_RESULT_NO_DAEMON = 3
+
+
+def unlock_keyring(pw, secret: bytes) -> tuple[bool, int]:
+    """Unlock the user's running gnome-keyring-daemon via its gkd-control socket.
+
+    Drops privileges in a child process so SO_PEERCRED / SCM_CREDENTIALS match
+    the target user, verifies the daemon peer UID matches the user, and sends
+    GKD_CONTROL_OP_UNLOCK (same protocol as pam_gnome_keyring.so).
+    """
+    sock_path = f"/run/user/{pw.pw_uid}/keyring/control"
+    pid = os.fork()
+    if pid == 0:
+        code = GKD_CONTROL_RESULT_FAILED
+        s = None
+        try:
+            os.initgroups(pw.pw_name, pw.pw_gid)
+            os.setgid(pw.pw_gid)
+            os.setuid(pw.pw_uid)
+
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(5.0)
+            s.connect(sock_path)
+
+            peer_cred = s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+            _peer_pid, peer_uid, _peer_gid = struct.unpack("iii", peer_cred)
+            if peer_uid != pw.pw_uid:
+                os._exit(GKD_CONTROL_RESULT_FAILED)
+
+            # egg_unix_credentials_write: 1 zero byte + SCM_CREDENTIALS
+            creds = struct.pack("iii", os.getpid(), pw.pw_uid, pw.pw_gid)
+            s.sendmsg([b"\x00"], [(socket.SOL_SOCKET, socket.SCM_CREDENTIALS, creds)])
+
+            # Packet framing: uint32 total_len, uint32 op, uint32 pw_len, pw_bytes
+            total_len = 8 + 4 + len(secret)
+            pkt = struct.pack(">III", total_len, GKD_CONTROL_OP_UNLOCK, len(secret)) + secret
+            s.sendall(pkt)
+
+            resp = b""
+            while len(resp) < 8:
+                chunk = s.recv(8 - len(resp))
+                if not chunk:
+                    break
+                resp += chunk
+            if len(resp) == 8:
+                resp_len, resp_code = struct.unpack(">II", resp)
+                if resp_len == 8 and resp_code in (
+                    GKD_CONTROL_RESULT_OK,
+                    GKD_CONTROL_RESULT_DENIED,
+                    GKD_CONTROL_RESULT_FAILED,
+                    GKD_CONTROL_RESULT_NO_DAEMON,
+                ):
+                    code = resp_code
+        except OSError:
+            code = GKD_CONTROL_RESULT_NO_DAEMON
+        finally:
+            if s is not None:
+                try:
+                    s.close()
+                except OSError:
+                    pass
+            os._exit(code)
+
+    try:
+        _wpid, status = os.waitpid(pid, 0)
+    except OSError:
+        return False, GKD_CONTROL_RESULT_FAILED
+
+    if not os.WIFEXITED(status):
+        return False, GKD_CONTROL_RESULT_FAILED
+
+    rc = os.WEXITSTATUS(status)
+    if rc != GKD_CONTROL_RESULT_OK:
+        print(f"error: gnome-keyring control unlock failed (code={rc})", file=sys.stderr)
+        return False, rc
+
+    time.sleep(0.15)
+    return (keyring_is_locked(pw) is False), GKD_CONTROL_RESULT_OK
 
 
 def main() -> int:
@@ -330,10 +403,15 @@ def main() -> int:
 
         result = verify_fingerprint(pw, timeout_s=args.timeout, max_attempts=3)
         if result == "match":
-            if unlock_keyring(pw, secret):
+            ok, rc = unlock_keyring(pw, secret)
+            if ok:
                 notify(pw, "Login Keyring Unlocked", "Fingerprint verified", replaces_id=nid, expire_ms=3000)
                 return 0
-            notify(pw, "Keyring Unlock Failed", "Stored keyring secret did not match login keyring", replaces_id=nid, expire_ms=5000)
+            if rc == GKD_CONTROL_RESULT_DENIED:
+                err_msg = "Stored keyring secret did not match login keyring (run liuqin-unlock-keyring --setup)"
+            else:
+                err_msg = f"Could not unlock running gnome-keyring-daemon (code {rc})"
+            notify(pw, "Keyring Unlock Failed", err_msg, replaces_id=nid, expire_ms=5000)
             return 1
         elif result == "locked_screen":
             return 0

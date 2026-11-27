@@ -1,1 +1,1 @@
-console=tty0 initcall_blacklist=simplefb_driver_init quiet loglevel=3 clk_ignore_unused rootwait panic=0 qcom_q6v5_pas.slpi_auto_boot=0 mem_sleep_default=s2idle cma=128M
+console=tty0 initcall_blacklist=simplefb_driver_init quiet loglevel=3 clk_ignore_unused rootwait panic=0 qcom_q6v5_pas.slpi_auto_boot=0 mem_sleep_default=s2idle cma=64M

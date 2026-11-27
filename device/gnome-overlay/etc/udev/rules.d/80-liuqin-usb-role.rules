@@ -9,4 +9,10 @@ ACTION=="change", SUBSYSTEM=="usb_role", ATTR{role}=="host", RUN+="/usr/bin/syst
 
 # Rebind the legacy rescue gadget when the ADSP returns the USB-C port to
 # peripheral mode (if /sys/kernel/config/usb_gadget/liuqin is present).
-ACTION=="change", SUBSYSTEM=="usb_role", ATTR{role}=="device", TAG+="systemd", ENV{SYSTEMD_WANTS}+="liuqin-usb-gadget.service"
+ACTION=="change", SUBSYSTEM=="usb_role", ATTR{role}=="device", TEST!="/run/liuqin-usb-host-rebind/bouncing", TAG+="systemd", ENV{SYSTEMD_WANTS}+="liuqin-usb-gadget.service"
+
+# Recover stale DWC3/eUSB2 repeater host state on USB-C hub/device attach or
+# PD data-role switch to host.
+ACTION=="add", SUBSYSTEM=="typec", KERNEL=="port*-partner", TAG+="systemd", ENV{SYSTEMD_WANTS}+="liuqin-usb-host-rebind.service"
+ACTION=="remove", SUBSYSTEM=="typec", KERNEL=="port*-partner", RUN+="/usr/local/libexec/liuqin-usb-host-rebind --clear"
+ACTION=="change", SUBSYSTEM=="typec", KERNEL=="port[0-9]*", ATTR{data_role}=="*[host]*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="liuqin-usb-host-rebind.service"

@@ -1,0 +1,92 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Recover DWC3 + NXP eUSB2 repeater host enumeration on Xiaomi Pad 6 Pro (liuqin).
+#
+# Because sm8475-xiaomi-liuqin.dts sets role-switch-default-mode = "host",
+# unplugging leaves DWC3 in host mode and the eUSB2 repeater (3-004f) can settle
+# into a stale link state (DEVICE_STATUS=0x0e, LINK_STATUS=0x01). When a USB-C
+# hub or device is later attached, UCSI requests USB_ROLE_HOST again, which is a
+# no-op in dwc3_set_mode(), causing "usb1-port1: unable to enumerate USB device".
+#
+# Bouncing a600000.usb-role-switch (device -> host) once per attach token re-arms
+# xhci-hcd, phy-snps-eusb2, and nxp_eusb2_repeater without disturbing Type-C PD.
+set -euo pipefail
+
+ROLE_SW=/sys/class/usb_role/a600000.usb-role-switch/role
+PORT_DIR=/sys/class/typec/port0
+PARTNER_DIR=/sys/class/typec/port0-partner
+STATE_DIR=/run/liuqin-usb-host-rebind
+LOCK_FILE="$STATE_DIR/lock"
+TOKEN_FILE="$STATE_DIR/last-token"
+ACTIVE_FLAG="$STATE_DIR/bouncing"
+
+mkdir -p "$STATE_DIR"
+
+if [ "${1:-}" = "--clear" ]; then
+	rm -f "$TOKEN_FILE"
+	exit 0
+fi
+
+exec 9>"$LOCK_FILE"
+flock -n 9 || exit 0
+
+has_enumerated_usb() {
+	[ -d /sys/bus/usb/devices/1-1 ] || [ -d /sys/bus/usb/devices/2-1 ]
+}
+
+partner_token() {
+	[ -d "$PARTNER_DIR" ] || return 1
+	stat -c '%d:%i:%Z' "$PARTNER_DIR" 2>/dev/null
+}
+
+# Wait briefly for normal xHCI enumeration after attach/role-change.
+for _ in 1 2 3 4 5 6 7 8 9; do
+	[ -d "$PARTNER_DIR" ] || exit 0
+	if has_enumerated_usb; then
+		exit 0
+	fi
+	sleep 0.2
+done
+
+[ -d "$PARTNER_DIR" ] || exit 0
+[ -w "$ROLE_SW" ] || exit 0
+[ -r "$PORT_DIR/data_role" ] || exit 0
+
+DATA_ROLE=$(cat "$PORT_DIR/data_role" 2>/dev/null || true)
+case "$DATA_ROLE" in
+	*"[host]"*) ;;
+	*) exit 0 ;;
+esac
+
+# One recovery attempt per physical attach (plus resume clears the token),
+# so plain PD wall chargers without USB data chips don't trigger repeated bounces.
+TOKEN=$(partner_token || true)
+[ -n "$TOKEN" ] || exit 0
+if [ "${1:-}" != "--force" ] && [ -r "$TOKEN_FILE" ] && [ "$(cat "$TOKEN_FILE" 2>/dev/null || true)" = "$TOKEN" ]; then
+	exit 0
+fi
+printf '%s\n' "$TOKEN" >"$TOKEN_FILE"
+
+CUR_ROLE=$(cat "$ROLE_SW" 2>/dev/null || true)
+if [ "$CUR_ROLE" != "host" ]; then
+	logger -t liuqin-usb-host-rebind "port0 is [host] while role=$CUR_ROLE; switching to host"
+	printf 'host' >"$ROLE_SW"
+	exit 0
+fi
+
+logger -t liuqin-usb-host-rebind "no USB device enumerated under [host]; bouncing DWC3/eUSB2 role (device -> host)"
+touch "$ACTIVE_FLAG"
+trap 'rm -f "$ACTIVE_FLAG"' EXIT
+
+printf 'device' >"$ROLE_SW"
+sleep 0.35
+printf 'host' >"$ROLE_SW"
+
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	if has_enumerated_usb; then
+		logger -t liuqin-usb-host-rebind "USB host enumeration recovered"
+		exit 0
+	fi
+	sleep 0.2
+done
+logger -t liuqin-usb-host-rebind "bounce completed (no USB data device responded; may be charger-only)"

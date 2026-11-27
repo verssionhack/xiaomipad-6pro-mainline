@@ -1,0 +1,6 @@
+#!/bin/sh
+# Re-check USB-C host enumeration after suspend/resume if a partner is attached.
+if [ "${1:-}" = post ] && [ -d /sys/class/typec/port0-partner ]; then
+	/usr/local/libexec/liuqin-usb-host-rebind --clear
+	/usr/bin/systemctl --no-block start liuqin-usb-host-rebind.service
+fi

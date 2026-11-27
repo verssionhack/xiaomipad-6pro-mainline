@@ -1,0 +1,8 @@
+[Unit]
+Description=Liuqin USB-C host enumeration recovery (DWC3/eUSB2 repeater)
+ConditionPathExists=/sys/class/usb_role/a600000.usb-role-switch/role
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/liuqin-usb-host-rebind
+TimeoutStartSec=15

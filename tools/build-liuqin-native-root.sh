@@ -586,6 +586,23 @@ LIUQIN_MYSWAP_UNIT
 	chown 0:0 "$greeter"
 	chmod 0644 "$greeter"
 
+	# --- system-wide PAM fingerprint (sudo, polkit-1, su, login) --------------
+	# Keep gdm-password and sshd on a password-only common-auth-password so
+	# gdm-password never fights gdm-fingerprint for the sensor on lock screen,
+	# then enable liuqin-fprintd (max-tries=3, timeout=15) in common-auth.
+	if [ -f "$root/usr/share/pam-configs/liuqin-fprintd" ] &&
+		[ -f "$root/etc/pam.d/common-auth" ]; then
+		if [ ! -f "$root/etc/pam.d/common-auth-password" ]; then
+			cp -a "$root/etc/pam.d/common-auth" "$root/etc/pam.d/common-auth-password"
+		fi
+		for svc in gdm-password sshd; do
+			[ -f "$root/etc/pam.d/$svc" ] &&
+				sed -i 's/^@include common-auth$/@include common-auth-password/' "$root/etc/pam.d/$svc"
+		done
+		DEBIAN_FRONTEND=noninteractive chroot "$root" \
+			pam-auth-update --enable liuqin-fprintd --remove fprintd --force
+	fi
+
 	# --- stage-1 topology pre-flight (mirror of the native profile in init) ----
 	say 'running the stage-1 topology pre-flight against the tree'
 	preflight_fail() { die "stage-1 pre-flight: $1"; }

@@ -1,0 +1,4 @@
+# Allow local sudo-group users to invoke the locked-down fingerprint keyring
+# unlock helper without a password (the helper requires fprintd-verify match
+# and strictly targets SUDO_USER).
+%sudo ALL=(root) NOPASSWD: /usr/local/sbin/liuqin-keyring-fprint-unlock

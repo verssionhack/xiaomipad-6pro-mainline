@@ -1,0 +1,12 @@
+[Unit]
+Description=Unlock GNOME login keyring via fingerprint sensor
+After=graphical-session.target gnome-keyring-daemon.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/liuqin-unlock-keyring --boot
+TimeoutStopSec=5
+
+[Install]
+WantedBy=graphical-session.target

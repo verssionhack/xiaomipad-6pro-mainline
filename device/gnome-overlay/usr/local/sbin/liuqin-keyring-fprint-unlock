@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Fingerprint-gated Login Keyring unlock helper for Xiaomi Pad 6 Pro (liuqin).
+#
+# Verifies the calling user's enrolled fingerprint via fprintd-verify, and only
+# on a confirmed verify-match unlocks that user's running gnome-keyring-daemon
+# using the root-only secret at /etc/liuqin/keyring-unlock/<user>.secret.
+#
+# Never accepts a caller-specified username when invoked through sudo; the
+# target user is strictly SUDO_USER (or root's explicit --user when run directly
+# as root without SUDO_USER).
+
+import argparse
+import fcntl
+import os
+import pwd
+import re
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+
+SECRET_DIR = "/etc/liuqin/keyring-unlock"
+LOCK_FILE = "/run/liuqin-keyring-fprint-unlock.lock"
+FPC_DEVICE = "/dev/fpc1020"
+
+
+def gvariant_str(text: str) -> str:
+    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def user_env(pw):
+    runtime_dir = f"/run/user/{pw.pw_uid}"
+    return {
+        "HOME": pw.pw_dir,
+        "USER": pw.pw_name,
+        "LOGNAME": pw.pw_name,
+        "XDG_RUNTIME_DIR": runtime_dir,
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime_dir}/bus",
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+    }
+
+
+def drop_privs(pw):
+    def _drop():
+        os.initgroups(pw.pw_name, pw.pw_gid)
+        os.setgid(pw.pw_gid)
+        os.setuid(pw.pw_uid)
+    return _drop
+
+
+def run_as_user(pw, cmd, input_bytes=None, timeout=5):
+    return subprocess.run(
+        cmd,
+        env=user_env(pw),
+        preexec_fn=drop_privs(pw),
+        input=input_bytes,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+    )
+
+
+def keyring_is_locked(pw):
+    try:
+        res = run_as_user(
+            pw,
+            [
+                "gdbus", "call", "--session",
+                "--dest", "org.freedesktop.secrets",
+                "--object-path", "/org/freedesktop/secrets/collection/login",
+                "--method", "org.freedesktop.DBus.Properties.Get",
+                "org.freedesktop.Secret.Collection", "Locked",
+            ],
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    out = res.stdout.decode("utf-8", errors="replace").strip()
+    if "<true>" in out:
+        return True
+    if "<false>" in out:
+        return False
+    return None
+
+
+def screensaver_is_active(pw):
+    try:
+        res = run_as_user(
+            pw,
+            [
+                "gdbus", "call", "--session",
+                "--dest", "org.gnome.ScreenSaver",
+                "--object-path", "/org/gnome/ScreenSaver",
+                "--method", "org.gnome.ScreenSaver.GetActive",
+            ],
+            timeout=2,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return res.returncode == 0 and "true" in res.stdout.decode("utf-8", errors="replace").lower()
+
+
+def notify(pw, title: str, body: str, replaces_id: int = 0, expire_ms: int = 5000) -> int:
+    try:
+        res = run_as_user(
+            pw,
+            [
+                "gdbus", "call", "--session",
+                "--dest", "org.freedesktop.Notifications",
+                "--object-path", "/org/freedesktop/Notifications",
+                "--method", "org.freedesktop.Notifications.Notify",
+                gvariant_str("liuqin-keyring-fprint-unlock"),
+                str(replaces_id),
+                gvariant_str("dialog-password-symbolic"),
+                gvariant_str(title),
+                gvariant_str(body),
+                "[]",
+                "{}",
+                str(expire_ms),
+            ],
+            timeout=3,
+        )
+        m = re.search(r"uint32\s+(\d+)", res.stdout.decode("utf-8", errors="replace"))
+        return int(m.group(1)) if m else replaces_id
+    except (OSError, subprocess.SubprocessError):
+        return replaces_id
+
+
+def has_local_seat_session(pw) -> bool:
+    try:
+        res = subprocess.run(
+            ["loginctl", "list-sessions", "--no-legend"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[2] == pw.pw_name and parts[3] == "seat0":
+            return True
+    return False
+
+
+def has_enrolled_fingerprints(username: str) -> bool:
+    try:
+        res = subprocess.run(
+            ["fprintd-list", username],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return res.returncode == 0 and " - #" in res.stdout
+
+
+def load_secret(username: str) -> bytes | None:
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", username):
+        return None
+    path = os.path.join(SECRET_DIR, f"{username}.secret")
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        print(f"error: {path} is not a regular file", file=sys.stderr)
+        return None
+    if st.st_uid != 0 or (stat.S_IMODE(st.st_mode) & 0o077) != 0:
+        print(f"error: insecure ownership/mode on {path} (must be root:root 0600)", file=sys.stderr)
+        return None
+    with open(path, "rb") as f:
+        data = f.read()
+    # Strip a single trailing newline if present (preserve any intentional chars).
+    if data.endswith(b"\n"):
+        data = data[:-1]
+    return data if data else None
+
+
+def verify_fingerprint(pw, timeout_s: int, max_attempts: int = 3) -> str:
+    """Returns 'match', 'locked_screen', 'timeout', or 'failed'."""
+    deadline = time.monotonic() + timeout_s
+    for attempt in range(1, max_attempts + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 1.0:
+            return "timeout"
+        if screensaver_is_active(pw):
+            return "locked_screen"
+
+        proc = subprocess.Popen(
+            ["fprintd-verify", "-f", "any", pw.pw_name],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            while proc.poll() is None:
+                if time.monotonic() >= deadline:
+                    proc.send_signal(signal.SIGTERM)
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                    return "timeout"
+                if screensaver_is_active(pw):
+                    proc.send_signal(signal.SIGTERM)
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                    return "locked_screen"
+                time.sleep(0.35)
+            out, err = proc.communicate(timeout=2)
+        except Exception:
+            proc.kill()
+            proc.wait()
+            return "failed"
+
+        if proc.returncode == 0 and "verify-match" in out:
+            return "match"
+        if "verify-retry-scan" in out or "verify-no-match" in out:
+            if attempt < max_attempts:
+                continue
+            return "failed"
+        # Unknown/device error; brief pause before retry
+        if attempt < max_attempts:
+            time.sleep(0.5)
+    return "failed"
+
+
+def unlock_keyring(pw, secret: bytes) -> bool:
+    control_dir = f"/run/user/{pw.pw_uid}/keyring"
+    res = run_as_user(
+        pw,
+        ["gnome-keyring-daemon", "--unlock", f"--control-directory={control_dir}"],
+        input_bytes=secret,
+        timeout=5,
+    )
+    if res.returncode != 0:
+        return False
+    time.sleep(0.2)
+    return keyring_is_locked(pw) is False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Unlock GNOME login keyring via fprintd")
+    parser.add_argument("--boot", action="store_true",
+                        help="Wait for FPC sensor/desktop on boot and exit quietly if unconfigured")
+    parser.add_argument("--timeout", type=int, default=35,
+                        help="Seconds to wait for fingerprint touch (default: 35)")
+    args = parser.parse_args()
+
+    if os.geteuid() != 0:
+        print("error: must be run as root", file=sys.stderr)
+        return 1
+
+    target_user = os.environ.get("SUDO_USER")
+    if not target_user:
+        print("error: must be invoked via sudo by a local desktop user", file=sys.stderr)
+        return 1
+
+    try:
+        pw = pwd.getpwnam(target_user)
+    except KeyError:
+        return 1
+
+    secret = load_secret(target_user)
+    if secret is None:
+        return 0 if args.boot else 1
+
+    runtime_dir = f"/run/user/{pw.pw_uid}"
+    bus_path = f"{runtime_dir}/bus"
+    keyring_ctl = f"{runtime_dir}/keyring/control"
+
+    # Wait for desktop bus, gnome-keyring, and FPC1264 module on boot.
+    if args.boot:
+        wait_deadline = time.monotonic() + 30.0
+        while time.monotonic() < wait_deadline:
+            if (os.path.exists(FPC_DEVICE) and os.path.exists(bus_path)
+                    and os.path.exists(keyring_ctl) and has_local_seat_session(pw)):
+                break
+            time.sleep(0.5)
+
+    if not (os.path.exists(bus_path) and os.path.exists(keyring_ctl) and has_local_seat_session(pw)):
+        return 0 if args.boot else 1
+
+    if not os.path.exists(FPC_DEVICE):
+        if not args.boot:
+            notify(pw, "Keyring Unlock Unavailable", "Fingerprint sensor is not ready", expire_ms=4000)
+        return 0 if args.boot else 1
+
+    # Lock to serialize sensor access across concurrent invocations.
+    lock_fd = os.open(LOCK_FILE, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0
+
+    try:
+        locked = keyring_is_locked(pw)
+        if locked is False:
+            if not args.boot:
+                notify(pw, "Login Keyring", "Login keyring is already unlocked", expire_ms=3000)
+            return 0
+        if locked is None:
+            return 0 if args.boot else 1
+
+        if screensaver_is_active(pw):
+            return 0
+
+        if not has_enrolled_fingerprints(target_user):
+            return 0 if args.boot else 1
+
+        nid = notify(
+            pw,
+            "Unlock Login Keyring",
+            "Touch the fingerprint sensor to unlock your login keyring",
+            expire_ms=args.timeout * 1000,
+        )
+
+        result = verify_fingerprint(pw, timeout_s=args.timeout, max_attempts=3)
+        if result == "match":
+            if unlock_keyring(pw, secret):
+                notify(pw, "Login Keyring Unlocked", "Fingerprint verified", replaces_id=nid, expire_ms=3000)
+                return 0
+            notify(pw, "Keyring Unlock Failed", "Stored keyring secret did not match login keyring", replaces_id=nid, expire_ms=5000)
+            return 1
+        elif result == "locked_screen":
+            return 0
+        elif result == "timeout":
+            notify(pw, "Keyring Still Locked", "Timed out — run Unlock Keyring or enter password", replaces_id=nid, expire_ms=4000)
+            return 0 if args.boot else 1
+        else:
+            notify(pw, "Fingerprint Not Matched", "Run Unlock Keyring to try again or enter password", replaces_id=nid, expire_ms=4000)
+            return 0 if args.boot else 1
+    finally:
+        # Clear secret reference and release lock
+        secret = b""
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

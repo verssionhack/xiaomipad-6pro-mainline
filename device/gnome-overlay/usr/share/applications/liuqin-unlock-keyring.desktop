@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Unlock Keyring (Fingerprint)
+Comment=Unlock your GNOME login keyring with the fingerprint sensor
+Exec=/usr/local/bin/liuqin-unlock-keyring
+Icon=dialog-password-symbolic
+Terminal=false
+Categories=System;Security;Utility;

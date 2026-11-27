@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# User wrapper for fingerprint-gated GNOME login keyring unlock.
+set -eu
+
+if [ "${1:-}" = "--setup" ]; then
+	printf 'Enter login keyring password for %s: ' "$(id -un)" >&2
+	stty -echo
+	IFS= read -r pw
+	stty echo
+	printf '\n' >&2
+	[ -n "$pw" ] || { echo "aborted: empty password" >&2; exit 1; }
+	sudo install -d -m 0700 -o root -g root /etc/liuqin/keyring-unlock
+	printf '%s\n' "$pw" | sudo tee "/etc/liuqin/keyring-unlock/$(id -un).secret" >/dev/null
+	sudo chmod 0600 "/etc/liuqin/keyring-unlock/$(id -un).secret"
+	sudo chown root:root "/etc/liuqin/keyring-unlock/$(id -un).secret"
+	echo "Saved root-only keyring secret for $(id -un)."
+	exit 0
+fi
+
+exec sudo -n /usr/local/sbin/liuqin-keyring-fprint-unlock "$@"

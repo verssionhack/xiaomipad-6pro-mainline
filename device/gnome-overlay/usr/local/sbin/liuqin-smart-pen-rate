@@ -9,11 +9,14 @@
 # 120 Hz on pen connect and restoring the prior mode on pen disconnect.
 
 import argparse
+import glob
 import json
 import os
 from pathlib import Path
 import pwd
+import select
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -24,6 +27,15 @@ STATE_MAX_AGE_S = 30 * 24 * 3600
 HID_SYSFS_DIR = Path("/sys/bus/hid/devices")
 PEN_HID_ID = "0005:00001915:00004D81"
 PEN_HID_NAME = "Xiaomi Smart Pen"
+PEN_INPUT_NAMES = {
+    "NVTCapacitivePen",
+    "Xiaomi Smart Pen Keyboard",
+    "Xiaomi Smart Pen",
+}
+INPUT_EVENT_FMT = "@llHHi"
+INPUT_EVENT_SIZE = struct.calcsize(INPUT_EVENT_FMT)
+EV_KEY = 0x01
+EV_ABS = 0x03
 
 
 def pen_hid_present():
@@ -238,29 +250,26 @@ def unlink_state():
         pass
 
 
-def cmd_connected():
-    time.sleep(0.25)
-    if not pen_hid_present():
-        return 0
+def switch_to_120hz(reason: str = "pen active"):
     pw = find_seat0_user()
     if pw is None:
         print("liuqin-smart-pen-rate: no active graphical session; skipping", file=sys.stderr)
-        return 0
+        return False
     try:
         state = run_as_user_python(pw, _SESSION_QUERY_PY)
     except Exception as exc:
         print(f"liuqin-smart-pen-rate: query failed: {exc}", file=sys.stderr)
-        return 0
+        return False
 
     dsi_modes = state.get("dsi_modes") or []
     cur_mode_id = (state.get("cur_modes") or {}).get("DSI-1")
     cur_mode = next((m for m in dsi_modes if m["id"] == cur_mode_id), None)
     if cur_mode is None:
-        return 0
+        return False
 
     rate = cur_mode["rate"]
     if (118.0 <= rate <= 122.0) or (58.0 <= rate <= 62.0):
-        return 0
+        return False
 
     mode_120 = next(
         (
@@ -273,7 +282,7 @@ def cmd_connected():
     )
     if mode_120 is None:
         print("liuqin-smart-pen-rate: no 120 Hz DSI-1 mode found", file=sys.stderr)
-        return 0
+        return False
 
     write_state_atomic({
         "uid": pw.pw_uid,
@@ -290,18 +299,16 @@ def cmd_connected():
     try:
         run_as_user_python(pw, _SESSION_APPLY_PY, json.dumps(apply_req))
         print(
-            f"liuqin-smart-pen-rate: switched DSI-1 {cur_mode_id} -> {mode_120['id']} (pen connected)",
+            f"liuqin-smart-pen-rate: switched DSI-1 {cur_mode_id} -> {mode_120['id']} ({reason})",
             file=sys.stderr,
         )
+        return True
     except Exception as exc:
         print(f"liuqin-smart-pen-rate: ApplyMonitorsConfig failed: {exc}", file=sys.stderr)
-    return 0
+        return False
 
 
-def cmd_disconnected():
-    time.sleep(0.25)
-    if pen_hid_present():
-        return 0
+def restore_prev_mode(reason: str = "pen idle"):
     saved = None
     if STATE_FILE.is_file() and not STATE_FILE.is_symlink():
         try:
@@ -312,26 +319,27 @@ def cmd_disconnected():
             saved = None
     if saved is None:
         unlink_state()
-        return 0
+        return False
 
     pw = find_seat0_user()
     if pw is None or int(saved.get("uid", -1)) != pw.pw_uid:
-        print("liuqin-smart-pen-rate: no matching active session on disconnect; clearing state", file=sys.stderr)
+        print("liuqin-smart-pen-rate: no matching active session on restore; clearing state", file=sys.stderr)
         unlink_state()
-        return 0
+        return False
 
     try:
         state = run_as_user_python(pw, _SESSION_QUERY_PY)
     except Exception as exc:
-        print(f"liuqin-smart-pen-rate: disconnect query failed: {exc}", file=sys.stderr)
+        print(f"liuqin-smart-pen-rate: restore query failed: {exc}", file=sys.stderr)
         unlink_state()
-        return 0
+        return False
 
     cur_mode_id = (state.get("cur_modes") or {}).get("DSI-1")
     dsi_ids = {m["id"] for m in (state.get("dsi_modes") or [])}
     prev_id = saved.get("prev_mode_id")
     target_id = saved.get("target_mode_id")
 
+    restored = False
     if cur_mode_id == target_id and prev_id in dsi_ids and prev_id != cur_mode_id:
         apply_req = {
             "serial": state["serial"],
@@ -342,12 +350,152 @@ def cmd_disconnected():
         try:
             run_as_user_python(pw, _SESSION_APPLY_PY, json.dumps(apply_req))
             print(
-                f"liuqin-smart-pen-rate: restored DSI-1 {cur_mode_id} -> {prev_id} (pen disconnected)",
+                f"liuqin-smart-pen-rate: restored DSI-1 {cur_mode_id} -> {prev_id} ({reason})",
                 file=sys.stderr,
             )
+            restored = True
         except Exception as exc:
             print(f"liuqin-smart-pen-rate: restore ApplyMonitorsConfig failed: {exc}", file=sys.stderr)
     unlink_state()
+    return restored
+
+
+def cmd_connected():
+    time.sleep(0.25)
+    if not pen_hid_present():
+        return 0
+    switch_to_120hz(reason="pen connected")
+    return 0
+
+
+def cmd_disconnected():
+    time.sleep(0.25)
+    if pen_hid_present():
+        return 0
+    restore_prev_mode(reason="pen disconnected")
+    return 0
+
+
+def discover_pen_input_devices():
+    found = {}
+    for name_path in sorted(glob.glob("/sys/class/input/event*/device/name")):
+        try:
+            name = Path(name_path).read_text(errors="ignore").strip()
+        except OSError:
+            continue
+        if name in PEN_INPUT_NAMES:
+            ev = Path(name_path).parts[-3]
+            dev_path = f"/dev/input/{ev}"
+            if os.path.exists(dev_path):
+                found[dev_path] = name
+    return found
+
+
+def cmd_watch(idle_timeout: float):
+    stop = False
+
+    def _on_sig(_signum, _frame):
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGTERM, _on_sig)
+    signal.signal(signal.SIGINT, _on_sig)
+
+    # path -> (fd, name)
+    open_devs = {}
+    last_scan = 0.0
+    last_activity = 0.0
+    pen_active = STATE_FILE.is_file()
+
+    def sync_fds():
+        nonlocal last_scan
+        last_scan = time.monotonic()
+        want = discover_pen_input_devices()
+        for path in list(open_devs.keys()):
+            if path not in want:
+                fd, _name = open_devs.pop(path)
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        for path, name in want.items():
+            if path in open_devs:
+                continue
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                open_devs[path] = (fd, name)
+                print(f"liuqin-smart-pen-rate: watching {path} ({name})", file=sys.stderr, flush=True)
+            except OSError:
+                pass
+
+    try:
+        while not stop:
+            now = time.monotonic()
+            if now - last_scan >= 3.0 or not open_devs:
+                sync_fds()
+
+            fd_to_info = {fd: (path, name) for path, (fd, name) in open_devs.items()}
+            fds = list(fd_to_info.keys())
+            if not fds:
+                time.sleep(2.0)
+                continue
+
+            timeout = 3.0
+            if pen_active and last_activity > 0.0:
+                rem = idle_timeout - (time.monotonic() - last_activity)
+                timeout = max(0.2, min(timeout, rem))
+
+            try:
+                ready, _, _ = select.select(fds, [], [], timeout)
+            except InterruptedError:
+                continue
+
+            triggered = False
+            for fd in ready:
+                path, name = fd_to_info[fd]
+                try:
+                    buf = os.read(fd, INPUT_EVENT_SIZE * 64)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    open_devs.pop(path, None)
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                    continue
+                if not buf:
+                    continue
+                for off in range(0, len(buf) - (len(buf) % INPUT_EVENT_SIZE), INPUT_EVENT_SIZE):
+                    _sec, _usec, ev_type, _code, ev_val = struct.unpack_from(INPUT_EVENT_FMT, buf, off)
+                    if name == "NVTCapacitivePen" and ev_type in (EV_KEY, EV_ABS):
+                        triggered = True
+                    elif name == "Xiaomi Smart Pen Keyboard" and ev_type == EV_KEY and ev_val == 1:
+                        triggered = True
+                    elif name == "Xiaomi Smart Pen" and ev_type in (EV_KEY, EV_ABS):
+                        triggered = True
+
+            if triggered:
+                last_activity = time.monotonic()
+                if not pen_active:
+                    if switch_to_120hz(reason="pen active on demand") or STATE_FILE.is_file():
+                        pen_active = True
+                    else:
+                        # Already at 120/60 Hz; no need to keep querying on every event
+                        pen_active = True
+
+            if pen_active and last_activity > 0.0 and (time.monotonic() - last_activity) >= idle_timeout:
+                restore_prev_mode(reason=f"pen idle {int(idle_timeout)}s")
+                pen_active = False
+                last_activity = 0.0
+            elif pen_active and not STATE_FILE.is_file() and last_activity == 0.0:
+                pen_active = False
+    finally:
+        for fd, _name in open_devs.values():
+            try:
+                os.close(fd)
+            except OSError:
+                pass
     return 0
 
 
@@ -355,17 +503,45 @@ def cmd_sync():
     return cmd_connected() if pen_hid_present() else cmd_disconnected()
 
 
+def cmd_status():
+    pw = find_seat0_user()
+    cur = "unknown"
+    if pw is not None:
+        try:
+            st = run_as_user_python(pw, _SESSION_QUERY_PY)
+            cur = (st.get("cur_modes") or {}).get("DSI-1", "unknown")
+        except Exception:
+            pass
+    print(f"DSI-1={cur} pen_hid={pen_hid_present()} saved_state={STATE_FILE.is_file()}")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--connected", action="store_true")
     group.add_argument("--disconnected", action="store_true")
+    group.add_argument("--on", action="store_true")
+    group.add_argument("--off", action="store_true")
     group.add_argument("--sync", action="store_true")
+    group.add_argument("--watch", action="store_true")
+    group.add_argument("--status", action="store_true")
+    parser.add_argument("--idle-timeout", type=float, default=180.0)
     args = parser.parse_args()
     if args.connected:
         return cmd_connected()
     if args.disconnected:
         return cmd_disconnected()
+    if args.on:
+        switch_to_120hz(reason="manual on")
+        return 0
+    if args.off:
+        restore_prev_mode(reason="manual off")
+        return 0
+    if args.watch:
+        return cmd_watch(args.idle_timeout)
+    if args.status:
+        return cmd_status()
     return cmd_sync()
 
 

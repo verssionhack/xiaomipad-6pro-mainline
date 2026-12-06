@@ -1,0 +1,12 @@
+[Unit]
+Description=On-demand DSI-1 120Hz switcher when Xiaomi Smart Pen is actively used
+After=graphical.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/liuqin-smart-pen-rate --watch --idle-timeout 180
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical.target

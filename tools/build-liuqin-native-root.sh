@@ -391,14 +391,8 @@ END {
 		fi
 		chown 0:0 "$root/$rel"
 	done
-	[ -x "$root/usr/local/sbin/liuqin-sensor-proxy-refresh" ] ||
-		die 'sensor proxy refresh script not executable'
-	[ -x "$root/usr/local/sbin/liuqin-sensor-proxy-session-refresh" ] ||
-		die 'sensor proxy session refresh script not executable'
-	[ -L "$root/etc/systemd/system/graphical.target.wants/liuqin-sensor-proxy-refresh.service" ] ||
-		die 'sensor proxy refresh enablement link missing'
-	[ -L "$root/etc/systemd/user/graphical-session.target.wants/liuqin-sensor-proxy-session-refresh.service" ] ||
-		die 'sensor proxy session refresh enablement link missing'
+	# Kernel DRM panel orientation (rotation = <90> right-up) + udev-triggered
+	# iio-sensor-proxy handle rotation at the system level without restart services.
 	[ -f "$root/etc/polkit-1/rules.d/49-liuqin-sensorproxy.rules" ] ||
 		die 'sensor polkit rules missing'
 

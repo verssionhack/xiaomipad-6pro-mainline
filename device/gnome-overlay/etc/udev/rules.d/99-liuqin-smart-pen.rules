@@ -1,5 +1,4 @@
-# Xiaomi Smart Pen (2nd Gen) active stylus syncs at 240 Hz (120/60 Hz panel
-# scanout, not 144 Hz). Switch DSI-1 to 120 Hz while connected and restore
-# the prior refresh rate on disconnect, matching stock HyperOS behavior.
-ACTION=="add", SUBSYSTEM=="hid", ENV{HID_ID}=="0005:00001915:00004D81", TAG+="systemd", ENV{SYSTEMD_WANTS}+="liuqin-smart-pen-rate@connected.service"
+# Restore DSI-1 refresh rate (e.g. 144 Hz) when the Xiaomi Smart Pen (2nd Gen)
+# disconnects if on-demand pen mode temporarily switched the panel to 120 Hz.
+# Do NOT switch on Bluetooth connect, so boot/idle keeps 144 Hz without a modeset.
 ACTION=="remove", SUBSYSTEM=="hid", ENV{HID_ID}=="0005:00001915:00004D81", RUN+="/usr/bin/systemctl --no-block start liuqin-smart-pen-rate@disconnected.service"

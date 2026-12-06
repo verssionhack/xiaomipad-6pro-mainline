@@ -1,0 +1,7 @@
+[Unit]
+Description=Adjust DSI-1 refresh rate for Xiaomi Smart Pen (%i)
+After=graphical.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/liuqin-smart-pen-rate --%i

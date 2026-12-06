@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Adjust DSI-1 refresh rate on Xiaomi Pad 6 Pro (liuqin) when the
+# Xiaomi Smart Pen connects or disconnects.
+#
+# Xiaomi Smart Pen (2nd Gen) active stylus syncs to 120 Hz / 60 Hz scanout
+# (b3=0x40, b2=0x91), not 144 Hz (b3=0x00, b2=0x00). Match stock HyperOS by
+# switching DSI-1 temporarily (method=1, without overwriting monitors.xml) to
+# 120 Hz on pen connect and restoring the prior mode on pen disconnect.
+
+import argparse
+import json
+import os
+from pathlib import Path
+import pwd
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+STATE_FILE = Path("/run/liuqin-pen-prev-mode.json")
+STATE_MAX_AGE_S = 30 * 24 * 3600
+HID_SYSFS_DIR = Path("/sys/bus/hid/devices")
+PEN_HID_ID = "0005:00001915:00004D81"
+PEN_HID_NAME = "Xiaomi Smart Pen"
+
+
+def pen_hid_present():
+    if not HID_SYSFS_DIR.is_dir():
+        return False
+    for dev in HID_SYSFS_DIR.iterdir():
+        uevent = dev / "uevent"
+        try:
+            text = uevent.read_text(errors="ignore")
+        except OSError:
+            continue
+        kv = {}
+        for line in text.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                kv[k] = v
+        if kv.get("HID_ID") == PEN_HID_ID or kv.get("HID_NAME") == PEN_HID_NAME:
+            return True
+    return False
+
+
+def find_seat0_user():
+    try:
+        sid = subprocess.check_output(
+            ["loginctl", "show-seat", "seat0", "--property=ActiveSession", "--value"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not sid or sid == "n/a":
+        return None
+    try:
+        raw = subprocess.check_output(
+            ["loginctl", "show-session", sid, "--property=Active", "--property=Class", "--property=User"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    kv = dict(line.split("=", 1) for line in raw.splitlines() if "=" in line)
+    if kv.get("Active") != "yes" or kv.get("Class") != "user":
+        return None
+    try:
+        uid = int(kv.get("User", ""))
+    except ValueError:
+        return None
+    if uid < 1000:
+        return None
+    try:
+        pw = pwd.getpwuid(uid)
+    except KeyError:
+        return None
+    bus = Path(f"/run/user/{uid}/bus")
+    if not bus.is_socket():
+        return None
+    return pw
+
+
+def _user_env(pw):
+    rt = f"/run/user/{pw.pw_uid}"
+    return {
+        "HOME": pw.pw_dir,
+        "USER": pw.pw_name,
+        "LOGNAME": pw.pw_name,
+        "XDG_RUNTIME_DIR": rt,
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={rt}/bus",
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+    }
+
+
+def _drop_privs(pw):
+    def _fn():
+        os.initgroups(pw.pw_name, pw.pw_gid)
+        os.setgid(pw.pw_gid)
+        os.setuid(pw.pw_uid)
+    return _fn
+
+
+def run_as_user_python(pw, script: str, arg_json: str = "{}", timeout: float = 10.0):
+    res = subprocess.run(
+        ["/usr/bin/python3", "-c", script, arg_json],
+        env=_user_env(pw),
+        preexec_fn=_drop_privs(pw),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or f"exit {res.returncode}")
+    return json.loads(res.stdout)
+
+
+_SESSION_QUERY_PY = r"""
+import json
+from gi.repository import Gio
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+proxy = Gio.DBusProxy.new_sync(
+    bus, Gio.DBusProxyFlags.NONE, None,
+    "org.gnome.Mutter.DisplayConfig",
+    "/org/gnome/Mutter/DisplayConfig",
+    "org.gnome.Mutter.DisplayConfig",
+    None,
+)
+res = proxy.call_sync("GetCurrentState", None, Gio.DBusCallFlags.NONE, 3000, None)
+serial, monitors, logical_monitors, _props = res.unpack()
+
+cur_modes = {}
+dsi_modes = []
+for (spec, modes, _mprops) in monitors:
+    conn = spec[0]
+    first_id = None
+    cur_id = None
+    for (mid, w, h, rate, _ps, _ss, mprops) in modes:
+        if first_id is None:
+            first_id = mid
+        if mprops.get("is-current"):
+            cur_id = mid
+        if conn == "DSI-1":
+            dsi_modes.append({
+                "id": mid,
+                "width": int(w),
+                "height": int(h),
+                "rate": float(rate),
+                "current": bool(mprops.get("is-current", False)),
+            })
+    cur_modes[conn] = cur_id or first_id
+
+logical_out = []
+for (x, y, scale, transform, primary, conns, _lprops) in logical_monitors:
+    logical_out.append({
+        "x": int(x),
+        "y": int(y),
+        "scale": float(scale),
+        "transform": int(transform),
+        "primary": bool(primary),
+        "connectors": [c[0] for c in conns],
+    })
+
+print(json.dumps({
+    "serial": int(serial),
+    "cur_modes": cur_modes,
+    "dsi_modes": dsi_modes,
+    "logical_monitors": logical_out,
+}))
+"""
+
+_SESSION_APPLY_PY = r"""
+import json, sys
+from gi.repository import Gio, GLib
+
+req = json.loads(sys.argv[1])
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+proxy = Gio.DBusProxy.new_sync(
+    bus, Gio.DBusProxyFlags.NONE, None,
+    "org.gnome.Mutter.DisplayConfig",
+    "/org/gnome/Mutter/DisplayConfig",
+    "org.gnome.Mutter.DisplayConfig",
+    None,
+)
+
+cur_modes = dict(req["cur_modes"])
+cur_modes["DSI-1"] = req["target_mode_id"]
+
+logical = []
+for lm in req["logical_monitors"]:
+    mons = []
+    for conn in lm["connectors"]:
+        mid = cur_modes.get(conn)
+        if not mid:
+            raise RuntimeError(f"missing mode_id for {conn}")
+        mons.append((conn, mid, {}))
+    logical.append((
+        int(lm["x"]),
+        int(lm["y"]),
+        float(lm["scale"]),
+        int(lm["transform"]),
+        bool(lm["primary"]),
+        mons,
+    ))
+
+params = GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})", (int(req["serial"]), 1, logical, {}))
+proxy.call_sync("ApplyMonitorsConfig", params, Gio.DBusCallFlags.NONE, 5000, None)
+print(json.dumps({"applied": req["target_mode_id"]}))
+"""
+
+
+def write_state_atomic(payload):
+    fd, tmp_path = tempfile.mkstemp(prefix=".liuqin-pen-", dir=str(STATE_FILE.parent))
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(payload, f)
+        os.replace(tmp_path, STATE_FILE)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def unlink_state():
+    try:
+        if STATE_FILE.exists() or STATE_FILE.is_symlink():
+            STATE_FILE.unlink()
+    except OSError:
+        pass
+
+
+def cmd_connected():
+    time.sleep(0.25)
+    if not pen_hid_present():
+        return 0
+    pw = find_seat0_user()
+    if pw is None:
+        print("liuqin-smart-pen-rate: no active graphical session; skipping", file=sys.stderr)
+        return 0
+    try:
+        state = run_as_user_python(pw, _SESSION_QUERY_PY)
+    except Exception as exc:
+        print(f"liuqin-smart-pen-rate: query failed: {exc}", file=sys.stderr)
+        return 0
+
+    dsi_modes = state.get("dsi_modes") or []
+    cur_mode_id = (state.get("cur_modes") or {}).get("DSI-1")
+    cur_mode = next((m for m in dsi_modes if m["id"] == cur_mode_id), None)
+    if cur_mode is None:
+        return 0
+
+    rate = cur_mode["rate"]
+    if (118.0 <= rate <= 122.0) or (58.0 <= rate <= 62.0):
+        return 0
+
+    mode_120 = next(
+        (
+            m for m in dsi_modes
+            if m["width"] == cur_mode["width"]
+            and m["height"] == cur_mode["height"]
+            and 118.0 <= m["rate"] <= 122.0
+        ),
+        None,
+    )
+    if mode_120 is None:
+        print("liuqin-smart-pen-rate: no 120 Hz DSI-1 mode found", file=sys.stderr)
+        return 0
+
+    write_state_atomic({
+        "uid": pw.pw_uid,
+        "prev_mode_id": cur_mode_id,
+        "target_mode_id": mode_120["id"],
+        "ts": time.time(),
+    })
+    apply_req = {
+        "serial": state["serial"],
+        "cur_modes": state["cur_modes"],
+        "logical_monitors": state["logical_monitors"],
+        "target_mode_id": mode_120["id"],
+    }
+    try:
+        run_as_user_python(pw, _SESSION_APPLY_PY, json.dumps(apply_req))
+        print(
+            f"liuqin-smart-pen-rate: switched DSI-1 {cur_mode_id} -> {mode_120['id']} (pen connected)",
+            file=sys.stderr,
+        )
+    except Exception as exc:
+        print(f"liuqin-smart-pen-rate: ApplyMonitorsConfig failed: {exc}", file=sys.stderr)
+    return 0
+
+
+def cmd_disconnected():
+    time.sleep(0.25)
+    if pen_hid_present():
+        return 0
+    saved = None
+    if STATE_FILE.is_file() and not STATE_FILE.is_symlink():
+        try:
+            data = json.loads(STATE_FILE.read_text())
+            if time.time() - float(data.get("ts", 0)) <= STATE_MAX_AGE_S:
+                saved = data
+        except (OSError, ValueError, TypeError):
+            saved = None
+    if saved is None:
+        unlink_state()
+        return 0
+
+    pw = find_seat0_user()
+    if pw is None or int(saved.get("uid", -1)) != pw.pw_uid:
+        print("liuqin-smart-pen-rate: no matching active session on disconnect; clearing state", file=sys.stderr)
+        unlink_state()
+        return 0
+
+    try:
+        state = run_as_user_python(pw, _SESSION_QUERY_PY)
+    except Exception as exc:
+        print(f"liuqin-smart-pen-rate: disconnect query failed: {exc}", file=sys.stderr)
+        unlink_state()
+        return 0
+
+    cur_mode_id = (state.get("cur_modes") or {}).get("DSI-1")
+    dsi_ids = {m["id"] for m in (state.get("dsi_modes") or [])}
+    prev_id = saved.get("prev_mode_id")
+    target_id = saved.get("target_mode_id")
+
+    if cur_mode_id == target_id and prev_id in dsi_ids and prev_id != cur_mode_id:
+        apply_req = {
+            "serial": state["serial"],
+            "cur_modes": state["cur_modes"],
+            "logical_monitors": state["logical_monitors"],
+            "target_mode_id": prev_id,
+        }
+        try:
+            run_as_user_python(pw, _SESSION_APPLY_PY, json.dumps(apply_req))
+            print(
+                f"liuqin-smart-pen-rate: restored DSI-1 {cur_mode_id} -> {prev_id} (pen disconnected)",
+                file=sys.stderr,
+            )
+        except Exception as exc:
+            print(f"liuqin-smart-pen-rate: restore ApplyMonitorsConfig failed: {exc}", file=sys.stderr)
+    unlink_state()
+    return 0
+
+
+def cmd_sync():
+    return cmd_connected() if pen_hid_present() else cmd_disconnected()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--connected", action="store_true")
+    group.add_argument("--disconnected", action="store_true")
+    group.add_argument("--sync", action="store_true")
+    args = parser.parse_args()
+    if args.connected:
+        return cmd_connected()
+    if args.disconnected:
+        return cmd_disconnected()
+    return cmd_sync()
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

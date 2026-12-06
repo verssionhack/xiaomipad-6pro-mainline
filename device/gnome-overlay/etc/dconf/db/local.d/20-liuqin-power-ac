@@ -1,0 +1,4 @@
+[org/gnome/settings-daemon/plugins/power]
+# Do not auto-suspend when plugged in by default (overrides 95_tablet-charge's
+# 15-minute AC suspend default while staying freely editable in GNOME Settings).
+sleep-inactive-ac-type='nothing'

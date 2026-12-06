@@ -24,11 +24,30 @@ def readiness_services(candidate):
 
 
 def render_module_unit(template, candidate):
-    services = " ".join(name.removesuffix(".service") + ".service"
-                        for name in readiness_services(candidate))
-    return "\n".join(line.split("=", 1)[0] + "=" + services
-                     if line.startswith(("After=", "Wants=")) else line
-                     for line in template.splitlines()) + "\n"
+    after_services = " ".join(name.removesuffix(".service") + ".service"
+                              for name in readiness_services(candidate))
+    wants_services = " ".join(name.removesuffix(".service") + ".service"
+                              for name in readiness_services(candidate)
+                              if name.removesuffix(".service") != "gdm")
+    lines = []
+    for line in template.splitlines():
+        if line.startswith("After="):
+            lines.append("After=" + after_services)
+        elif line.startswith("Wants="):
+            lines.append("Wants=" + wants_services)
+        else:
+            lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def _graphical_session_requested():
+    if subprocess.run(["systemctl", "is-active", "--quiet", "graphical.target"]).returncode == 0:
+        return True
+    if subprocess.run(["systemctl", "is-active", "--quiet", "gdm"]).returncode == 0:
+        return True
+    jobs = subprocess.run(["systemctl", "list-jobs", "--no-legend"],
+                          capture_output=True, text=True).stdout
+    return any(tok in jobs for tok in ("graphical.target", "gdm.service"))
 
 
 def load():
@@ -46,7 +65,10 @@ def load():
         int.from_bytes((regulator / "regulator-min-microvolt").read_bytes(), "big") != 2960000 or
         int.from_bytes((regulator / "regulator-max-microvolt").read_bytes(), "big") != 3008000):
         raise RuntimeError("Stable FPC voltage range was not verified")
+    graphical = _graphical_session_requested()
     for service in readiness_services(candidate):
+        if service == "gdm" and not graphical:
+            continue
         if subprocess.run(["systemctl", "is-active", "--quiet", service]).returncode:
             raise RuntimeError("Fingerprint startup dependency is not ready: " + service)
     if candidate.get("firmware_source") == "modem_a-read-only":

@@ -239,7 +239,7 @@ storage_resolve_target() {
 		storage_myswap_name=${storage_myswap##*/}
 		case "$storage_myswap_name" in sda) continue ;; esac
 		case "$storage_myswap_name" in "$storage_target_name") continue ;; esac
-		[ "$(storage_value "$storage_sys_block/$storage_myswap_name/uevent" 2>/dev/null | grep -c 'PARTLABEL=myswap' || true)" -ge 1 ] || continue
+		[ "$(storage_uevent_value PARTNAME "$storage_sys_block/$storage_myswap_name/uevent" 2>/dev/null || true)" = myswap ] || continue
 		echo "$storage_myswap_name" > /run/liuqin-myswap-dev 2>/dev/null || true
 		break
 	done
@@ -607,7 +607,11 @@ storage_native_root_ok() {
 	[ "$("$BB" readlink "$storage_checked_root/usr/sbin/init")" = ../lib/systemd/systemd ] || return 1
 	[ -L "$storage_checked_root/etc/systemd/system/default.target" ] ||
 		storage_native_reject "default.target is not a symlink" || return 1
-	[ "$("$BB" readlink "$storage_checked_root/etc/systemd/system/default.target")" = /usr/lib/systemd/system/graphical.target ] || return 1
+	storage_native_default_target=$("$BB" readlink "$storage_checked_root/etc/systemd/system/default.target" 2>/dev/null || true)
+	case $storage_native_default_target in
+	/usr/lib/systemd/system/graphical.target|/lib/systemd/system/graphical.target|/usr/lib/systemd/system/multi-user.target|/lib/systemd/system/multi-user.target) ;;
+	*) storage_native_reject "unexpected default.target: $storage_native_default_target" || return 1 ;;
+	esac
 	[ -L "$storage_checked_root/etc/systemd/system/display-manager.service" ] ||
 		storage_native_reject "display-manager.service is not a symlink" || return 1
 	[ "$("$BB" readlink "$storage_checked_root/etc/systemd/system/display-manager.service")" = /lib/systemd/system/gdm3.service ] || return 1
@@ -1344,7 +1348,47 @@ fi
 
 fi # dedicated RAM installer USB channel
 
+storage_try_hibernate_resume() {
+	[ -w /sys/power/resume ] || return 0
+	case " $("$BB" cat /proc/cmdline 2>/dev/null) " in
+	*' noresume '*) return 0 ;;
+	esac
+	hib_dev_name=
+	for hib_uevent in "$storage_sys_block"/sda[0-9]*/uevent; do
+		[ -r "$hib_uevent" ] || continue
+		[ "$(storage_uevent_value PARTNAME "$hib_uevent" 2>/dev/null || true)" = myswap ] || continue
+		hib_cand=${hib_uevent%/uevent}
+		hib_cand=${hib_cand##*/}
+		[ -z "$hib_dev_name" ] || return 0
+		hib_dev_name=$hib_cand
+	done
+	[ -n "$hib_dev_name" ] || return 0
+	hib_dev=$storage_dev_root/$hib_dev_name
+	storage_path_is_block "$hib_dev" || return 0
+	hib_hdr=$("$BB" dd if="$hib_dev" bs=4096 count=1 2>/dev/null | "$BB" tr -dc 'A-Z0-9' 2>/dev/null || true)
+	case $hib_hdr in
+	*S1SUSPEND*|*S2SUSPEND*|*ULSUSPEND*|*LINHIB0001*) ;;
+	*) return 0 ;;
+	esac
+	hib_major=$(storage_uevent_value MAJOR "$storage_sys_block/$hib_dev_name/uevent" 2>/dev/null || true)
+	hib_minor=$(storage_uevent_value MINOR "$storage_sys_block/$hib_dev_name/uevent" 2>/dev/null || true)
+	case $hib_major:$hib_minor in
+	''|*:|:*|*[!0-9:]*) return 0 ;;
+	esac
+	if ! "$BB" blockdev --setrw "$storage_parent" || ! "$BB" blockdev --setrw "$hib_dev"; then
+		log "hibernation resume skipped: could not unseal $hib_dev"
+		storage_lock_all || ufs_safe=false
+		return 0
+	fi
+	log "hibernation image detected on $hib_dev ($hib_major:$hib_minor); attempting resume"
+	printf '%s:%s\n' "$hib_major" "$hib_minor" >/sys/power/resume 2>/dev/null || true
+	log "warning: hibernation resume returned cleanly without restoring; re-sealing UFS"
+	storage_lock_all || ufs_safe=false
+	return 0
+}
+
 if [ "$storage_mode" = persistent ] && [ "$ufs_safe" = true ]; then
+	storage_try_hibernate_resume
 	if storage_prepare_persistent_root; then
 		slot_success_ok=true
 		# Mark the slot this boot actually came from.  The dual layout

@@ -612,7 +612,7 @@ fi
 # dispatches applets it cannot find in PATH. That is a property of one vendor's
 # build, not of BusyBox, and nothing outside `sh` gets it -- so link every applet
 # the init script names.
-for applet in awk grep od tr basename blockdev cat chmod chroot cp cttyhack cut dmesg findfs \
+for applet in awk grep od tr basename blockdev cat chmod chroot cp cttyhack cut dd dmesg findfs \
 	hostname ip kill killall ln losetup ls mkdir mount poweroff readlink reboot \
 	setsid sh sha256sum sleep stat switch_root sync telnetd udhcpd umount; do
 	ln -s busybox "$staging/bin/$applet"

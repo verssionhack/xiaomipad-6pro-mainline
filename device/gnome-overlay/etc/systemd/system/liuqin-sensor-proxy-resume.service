@@ -1,0 +1,8 @@
+[Unit]
+Description=Restore iio-sensor-proxy claim and locked display orientation after sleep
+After=systemd-suspend.service systemd-hibernate.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/liuqin-sensor-proxy-resume --post
+TimeoutStartSec=20

@@ -497,12 +497,19 @@ if [ -z "$dev" ] || [ ! -b "$dev" ]; then
 	done
 fi
 [ -n "$dev" ] && [ -b "$dev" ] || exit 0
-awk 'NR > 1 { print $1 }' /proc/swaps 2>/dev/null | grep -Fqx "$dev" && exit 0
-fs=$(blkid -o value -s TYPE "$dev" 2>/dev/null || true)
-if [ "$fs" != swap ]; then
-	mkswap -L myswap "$dev" >/dev/null 2>&1 || exit 0
+if ! awk 'NR > 1 { print $1 }' /proc/swaps 2>/dev/null | grep -Fqx "$dev"; then
+	fs=$(blkid -o value -s TYPE "$dev" 2>/dev/null || true)
+	if [ "$fs" != swap ]; then
+		mkswap -L myswap "$dev" >/dev/null 2>&1 || exit 0
+	fi
+	swapon "$dev" 2>/dev/null || exit 0
 fi
-swapon "$dev" 2>/dev/null || exit 0
+if [ -w /sys/power/resume ] && [ "$(cat /sys/power/resume 2>/dev/null || :)" = "0:0" ]; then
+	ue=/sys/class/block/$(basename "$dev")/uevent
+	major=$(sed -n 's/^MAJOR=//p' "$ue" 2>/dev/null | head -n1)
+	minor=$(sed -n 's/^MINOR=//p' "$ue" 2>/dev/null | head -n1)
+	[ -n "$major" ] && [ -n "$minor" ] && printf '%s:%s\n' "$major" "$minor" >/sys/power/resume 2>/dev/null || true
+fi
 exit 0
 LIUQIN_MYSWAP
 	chown 0:0 "$myswap_script"

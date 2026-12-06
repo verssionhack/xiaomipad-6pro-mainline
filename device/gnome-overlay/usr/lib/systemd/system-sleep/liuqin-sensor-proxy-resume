@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+case "${1:-}" in
+pre)
+	/usr/local/sbin/liuqin-sensor-proxy-resume --pre || true
+	;;
+post)
+	/usr/bin/systemctl --no-block start liuqin-sensor-proxy-resume.service || true
+	;;
+esac
+exit 0

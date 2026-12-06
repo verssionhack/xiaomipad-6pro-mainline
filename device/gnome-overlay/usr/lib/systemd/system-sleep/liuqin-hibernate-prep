@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Tear down SLPI/sensor proxy cleanly before hibernate so remoteproc and QMI
+# state start fresh on resume from disk.
+case "${2:-}" in
+hibernate|hybrid-sleep|suspend-then-hibernate)
+	;;
+*)
+	exit 0
+	;;
+esac
+
+case "${1:-}" in
+pre)
+	/usr/bin/systemctl stop iio-sensor-proxy.service liuqin-hexagonrpcd-sdsp.service liuqin-slpi.service 2>/dev/null || true
+	;;
+post)
+	/usr/bin/systemctl --no-block start liuqin-slpi.service liuqin-hexagonrpcd-sdsp.service liuqin-ssc-sample-gate.service iio-sensor-proxy.service 2>/dev/null || true
+	;;
+esac
+exit 0

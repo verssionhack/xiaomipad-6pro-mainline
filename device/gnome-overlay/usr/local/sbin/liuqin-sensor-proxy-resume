@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Sleep/wake helper for Xiaomi Pad 6 Pro (liuqin):
+#  --pre  : snapshot the active seat0 user's DSI-1 display orientation and lock state
+#  --post : wait for SLPI/shell thaw, restart iio-sensor-proxy so gnome-shell
+#           re-claims the accelerometer cleanly, and restore the saved DSI-1
+#           orientation if Mutter reset it to portrait during PrepareForSleep.
+
+import argparse
+import json
+import os
+from pathlib import Path
+import pwd
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+STATE_FILE = Path("/run/liuqin-display-orientation.json")
+STATE_MAX_AGE_S = 14 * 24 * 3600
+
+ORIENTATION_TO_TRANSFORM = {
+    "normal": 0,
+    "bottom-up": 2,
+    "left-up": 1,
+    "right-up": 3,
+}
+
+
+def find_seat0_user():
+    try:
+        sid = subprocess.check_output(
+            ["loginctl", "show-seat", "seat0", "--property=ActiveSession", "--value"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not sid or sid == "n/a":
+        return None
+    try:
+        raw = subprocess.check_output(
+            ["loginctl", "show-session", sid, "--property=Active", "--property=Class", "--property=User"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    kv = dict(line.split("=", 1) for line in raw.splitlines() if "=" in line)
+    if kv.get("Active") != "yes" or kv.get("Class") != "user":
+        return None
+    try:
+        uid = int(kv.get("User", ""))
+    except ValueError:
+        return None
+    if uid < 1000:
+        return None
+    try:
+        pw = pwd.getpwuid(uid)
+    except KeyError:
+        return None
+    bus = Path(f"/run/user/{uid}/bus")
+    if not bus.is_socket():
+        return None
+    return pw
+
+
+def _user_env(pw):
+    rt = f"/run/user/{pw.pw_uid}"
+    return {
+        "HOME": pw.pw_dir,
+        "USER": pw.pw_name,
+        "LOGNAME": pw.pw_name,
+        "XDG_RUNTIME_DIR": rt,
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path={rt}/bus",
+        "PATH": "/usr/local/bin:/usr/bin:/bin",
+    }
+
+
+def _drop_privs(pw):
+    def _fn():
+        os.initgroups(pw.pw_name, pw.pw_gid)
+        os.setgid(pw.pw_gid)
+        os.setuid(pw.pw_uid)
+    return _fn
+
+
+def run_as_user_python(pw, script: str, arg_json: str = "{}", timeout: float = 10.0):
+    res = subprocess.run(
+        ["/usr/bin/python3", "-c", script, arg_json],
+        env=_user_env(pw),
+        preexec_fn=_drop_privs(pw),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or f"exit {res.returncode}")
+    return json.loads(res.stdout)
+
+
+_SESSION_QUERY_PY = r"""
+import json, subprocess, sys
+from gi.repository import Gio, GLib
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+proxy = Gio.DBusProxy.new_sync(
+    bus, Gio.DBusProxyFlags.NONE, None,
+    "org.gnome.Mutter.DisplayConfig",
+    "/org/gnome/Mutter/DisplayConfig",
+    "org.gnome.Mutter.DisplayConfig",
+    None,
+)
+res = proxy.call_sync("GetCurrentState", None, Gio.DBusCallFlags.NONE, 3000, None)
+serial, monitors, logical_monitors, _props = res.unpack()
+
+dsi_mode = None
+for (spec, modes, _mprops) in monitors:
+    if spec[0] == "DSI-1":
+        for (mid, _w, _h, _r, _ps, _ss, mprops) in modes:
+            if mprops.get("is-current"):
+                dsi_mode = mid
+                break
+        if dsi_mode is None and modes:
+            dsi_mode = modes[0][0]
+        break
+
+dsi_logical = None
+for (x, y, scale, transform, primary, conns, _lprops) in logical_monitors:
+    if any(c[0] == "DSI-1" for c in conns):
+        dsi_logical = {
+            "x": x,
+            "y": y,
+            "scale": float(scale),
+            "transform": int(transform),
+            "primary": bool(primary),
+            "connectors": [(c[0], c[1], c[2], c[3]) for c in conns],
+        }
+        break
+
+lock_out = subprocess.check_output(
+    ["gsettings", "get", "org.gnome.settings-daemon.peripherals.touchscreen", "orientation-lock"],
+    text=True, timeout=3,
+).strip().lower()
+
+print(json.dumps({
+    "serial": int(serial),
+    "mode_id": dsi_mode,
+    "logical": dsi_logical,
+    "logical_count": len(logical_monitors),
+    "orientation_lock": (lock_out == "true"),
+}))
+"""
+
+_SESSION_APPLY_PY = r"""
+import json, sys
+from gi.repository import Gio, GLib
+
+cfg = json.loads(sys.argv[1])
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+proxy = Gio.DBusProxy.new_sync(
+    bus, Gio.DBusProxyFlags.NONE, None,
+    "org.gnome.Mutter.DisplayConfig",
+    "/org/gnome/Mutter/DisplayConfig",
+    "org.gnome.Mutter.DisplayConfig",
+    None,
+)
+logical = [(
+    int(cfg["x"]),
+    int(cfg["y"]),
+    float(cfg["scale"]),
+    int(cfg["transform"]),
+    bool(cfg["primary"]),
+    [("DSI-1", cfg["mode_id"], {})],
+)]
+params = GLib.Variant("(uua(iiduba(ssa{sv}))a{sv})", (int(cfg["serial"]), 1, logical, {}))
+proxy.call_sync("ApplyMonitorsConfig", params, Gio.DBusCallFlags.NONE, 5000, None)
+print(json.dumps({"applied": int(cfg["transform"])}))
+"""
+
+
+def get_sensor_state():
+    try:
+        out = subprocess.check_output(
+            [
+                "gdbus", "call", "--system",
+                "--dest", "net.hadess.SensorProxy",
+                "--object-path", "/net/hadess/SensorProxy",
+                "--method", "org.freedesktop.DBus.Properties.GetAll",
+                "net.hadess.SensorProxy",
+            ],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, "undefined"
+    has_accel = "'HasAccelerometer': <true>" in out
+    orientation = "undefined"
+    marker = "'AccelerometerOrientation': <'"
+    idx = out.find(marker)
+    if idx != -1:
+        end = out.find("'>", idx + len(marker))
+        if end != -1:
+            orientation = out[idx + len(marker):end]
+    return has_accel, orientation
+
+
+def refresh_sensor_proxy():
+    if subprocess.run(["systemctl", "is-active", "--quiet", "liuqin-ssc-sample-gate.service"]).returncode != 0:
+        return False, "undefined"
+    subprocess.run(["systemctl", "restart", "iio-sensor-proxy.service"], check=False, timeout=10)
+    deadline = time.monotonic() + 4.0
+    while time.monotonic() < deadline:
+        has_accel, orient = get_sensor_state()
+        if has_accel and orient != "undefined":
+            return has_accel, orient
+        time.sleep(0.25)
+    return get_sensor_state()
+
+
+def cmd_pre():
+    pw = find_seat0_user()
+    if pw is None:
+        return 0
+    try:
+        state = run_as_user_python(pw, _SESSION_QUERY_PY)
+    except Exception as exc:
+        print(f"liuqin-sensor-proxy-resume: pre query skipped: {exc}", file=sys.stderr)
+        return 0
+    if not state.get("logical") or not state.get("mode_id"):
+        return 0
+    payload = {
+        "uid": pw.pw_uid,
+        "timestamp": time.time(),
+        "orientation_lock": state["orientation_lock"],
+        "transform": state["logical"]["transform"],
+        "x": state["logical"]["x"],
+        "y": state["logical"]["y"],
+        "scale": state["logical"]["scale"],
+        "primary": state["logical"]["primary"],
+        "mode_id": state["mode_id"],
+        "logical_count": state["logical_count"],
+    }
+    fd, tmp_path = tempfile.mkstemp(prefix=".liuqin-orient-", dir=str(STATE_FILE.parent))
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(payload, f)
+        os.replace(tmp_path, STATE_FILE)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+    return 0
+
+
+def cmd_post():
+    # Give SLPI/QRTR and Mutter thaw a brief moment to settle.
+    time.sleep(1.5)
+    has_accel, accel_orient = refresh_sensor_proxy()
+
+    saved = None
+    if STATE_FILE.is_file() and not STATE_FILE.is_symlink():
+        try:
+            data = json.loads(STATE_FILE.read_text())
+            if time.time() - float(data.get("timestamp", 0)) <= STATE_MAX_AGE_S:
+                saved = data
+        except (OSError, ValueError, TypeError):
+            saved = None
+
+    pw = find_seat0_user()
+    if pw is None:
+        return 0
+
+    # Observe for up to 4s to catch late MonitorsChanged transitions on resume.
+    for attempt in range(4):
+        try:
+            cur = run_as_user_python(pw, _SESSION_QUERY_PY)
+        except Exception as exc:
+            print(f"liuqin-sensor-proxy-resume: post query attempt {attempt} failed: {exc}", file=sys.stderr)
+            time.sleep(1.0)
+            continue
+
+        logical = cur.get("logical")
+        mode_id = cur.get("mode_id")
+        if not logical or not mode_id or cur.get("logical_count", 1) != 1:
+            return 0
+
+        cur_transform = logical["transform"]
+        desired_transform = None
+        reason = None
+
+        if (
+            saved is not None
+            and saved.get("uid") == pw.pw_uid
+            and saved.get("logical_count", 1) == 1
+            and cur.get("orientation_lock") is True
+            and int(saved.get("transform", 0)) != 0
+            and cur_transform == 0
+        ):
+            desired_transform = int(saved["transform"])
+            reason = "orientation-lock=true resume reset"
+        elif (
+            cur.get("orientation_lock") is False
+            and attempt >= 2
+            and cur_transform == 0
+            and has_accel
+            and accel_orient in ORIENTATION_TO_TRANSFORM
+            and ORIENTATION_TO_TRANSFORM[accel_orient] != 0
+        ):
+            desired_transform = ORIENTATION_TO_TRANSFORM[accel_orient]
+            reason = f"unlocked sensor fallback ({accel_orient})"
+
+        if desired_transform is not None:
+            apply_cfg = {
+                "serial": cur["serial"],
+                "x": logical["x"],
+                "y": logical["y"],
+                "scale": saved["scale"] if (reason.startswith("orientation-lock") and saved) else logical["scale"],
+                "transform": desired_transform,
+                "primary": logical["primary"],
+                "mode_id": mode_id,
+            }
+            try:
+                run_as_user_python(pw, _SESSION_APPLY_PY, json.dumps(apply_cfg))
+                print(
+                    f"liuqin-sensor-proxy-resume: restored DSI-1 transform 0 -> {desired_transform} ({reason})",
+                    file=sys.stderr,
+                )
+            except Exception as exc:
+                print(f"liuqin-sensor-proxy-resume: ApplyMonitorsConfig failed: {exc}", file=sys.stderr)
+            break
+
+        if cur_transform != 0 and (cur.get("orientation_lock") is True or attempt >= 2):
+            break
+        time.sleep(1.0)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--pre", action="store_true")
+    group.add_argument("--post", action="store_true")
+    args = parser.parse_args()
+    return cmd_pre() if args.pre else cmd_post()
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    sys.exit(main())

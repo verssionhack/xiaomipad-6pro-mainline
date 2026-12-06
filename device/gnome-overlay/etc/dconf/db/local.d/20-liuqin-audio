@@ -1,0 +1,4 @@
+[org/gnome/settings-daemon/plugins/media-keys]
+# Finer volume steps (2% per press = 50 steps instead of default 6% / ~16 steps)
+# for smoother low-volume control on the quad CS35L41 speakers.
+volume-step=2

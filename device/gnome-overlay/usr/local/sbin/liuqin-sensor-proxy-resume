@@ -20,11 +20,12 @@ import time
 STATE_FILE = Path("/run/liuqin-display-orientation.json")
 STATE_MAX_AGE_S = 14 * 24 * 3600
 
+# Logical DSI-1 transforms relative to kernel DRM panel_orientation=right-up (2880x1800 native).
 ORIENTATION_TO_TRANSFORM = {
-    "normal": 0,
-    "bottom-up": 2,
-    "left-up": 1,
-    "right-up": 3,
+    "right-up": 0,
+    "normal": 1,
+    "left-up": 2,
+    "bottom-up": 3,
 }
 
 
